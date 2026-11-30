@@ -25,3 +25,4 @@ data object StkSubmittedMessage : Message
 data object StkSuccessMessage : Message
 data object StkSuccessAzwMessage : Message
 data object StkFailedMessage : Message
+data class StkLimitExhaustedMessage(val limit: Int, val resetAt: String) : Message

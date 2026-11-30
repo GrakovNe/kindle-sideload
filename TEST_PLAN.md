@@ -152,8 +152,8 @@ Real, testable logic:
   caches the temp file.
 
 ### Block H — `stk` (Send-to-Kindle)  (15.4% … 23.8%)
-- `TransferEmailTaskService` — embedded PostgreSQL: `submitTask` (normal, and **daily-limit** → `StkLimitExhausted`
-  when today's count ≥ limit), `fetchLatestForProcessing`, `updateTask`.
+- `TransferEmailTaskService` — embedded PostgreSQL: `submitTask` (normal, and **daily-limit** → `DailyLimitExhausted`
+  when today's count ≥ limit, carrying the limit and the next UTC midnight), `fetchLatestForProcessing`, `updateTask`.
 - `StkEmailPeriodicService.stkEmail` — mocked env/prefs/mail/task: no task → no-op; success →
   SUCCESS + `StkFinishedEvent(SUCCESS)`; no e-mail → `UserEmailAbsent`; mail error → FAILED.
 - `ConvertationFinishedAutoStkEventHandler.onEvent` — failed event → SKIPPED; auto on + env id →
@@ -235,8 +235,8 @@ Driven through the real `EventSender` + services + embedded PostgreSQL:
 - **AC-2 — EPUB pass-through.** Same, but the converter is the bypass; output reported unchanged.
 - **AC-3 — Auto-STK on success.** With `automaticStk` enabled, a finished event enqueues a
   `TransferEmailTask`; the STK worker mails it and emits `StkFinishedEvent(SUCCESS)`.
-- **AC-4 — STK daily limit.** Exceeding the per-day limit yields `StkLimitExhausted` and the user
-  gets a failure reply.
+- **AC-4 — STK daily limit.** Exceeding the per-day limit yields `DailyLimitExhausted` and the user
+  gets the limit reply naming the allowance and the `00:00 UTC` reset, not the generic failure one.
 - **AC-5 — Environment TTL.** An outdated environment triggers a `UserEnvironmentUnnecessaryEvent`
   that terminates the environment and deactivates its shelf items.
 - **AC-6 — Conversation prompt → book upload.** Pressing the prompt button, then uploading a file,

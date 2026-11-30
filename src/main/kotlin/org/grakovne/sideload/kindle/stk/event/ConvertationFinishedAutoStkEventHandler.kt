@@ -9,15 +9,21 @@ import org.grakovne.sideload.kindle.events.core.EventProcessingResult
 import org.grakovne.sideload.kindle.events.core.EventType
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedEvent
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedStatus
-import org.grakovne.sideload.kindle.stk.email.task.domain.InternalError
+import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
 import org.grakovne.sideload.kindle.stk.email.task.service.TransferEmailTaskService
+import org.grakovne.sideload.kindle.telegram.handlers.screens.settings.MainScreenButton
+import org.grakovne.sideload.kindle.telegram.navigation.toStkLimitExhaustedMessage
+import org.grakovne.sideload.kindle.telegram.sender.MessageWithNavigationSender
 import org.grakovne.sideload.kindle.user.preferences.service.UserPreferencesService
+import org.grakovne.sideload.kindle.user.reference.service.UserService
 import org.springframework.stereotype.Service
 
 @Service
 class ConvertationFinishedAutoStkEventHandler(
     private val userPreferencesService: UserPreferencesService,
-    private val transferEmailTaskService: TransferEmailTaskService
+    private val transferEmailTaskService: TransferEmailTaskService,
+    private val messageSender: MessageWithNavigationSender,
+    private val userService: UserService
 ) : EventHandler<ConvertationFinishedEvent, EventProcessingError>() {
 
     override fun acceptableEvents(): List<EventType> = listOf(ConvertationFinished)
@@ -36,7 +42,13 @@ class ConvertationFinishedAutoStkEventHandler(
 
                 transferEmailTaskService
                     .submitTask(event.userId, environmentId = environmentId)
-                    .mapLeft { InternalError }
+                    .mapLeft { error ->
+                        if (error is DailyLimitExhausted) {
+                            notifyLimitExhausted(event.userId, error)
+                        }
+
+                        error
+                    }
                     .map { EventProcessingResult.PROCESSED }
             }
 
@@ -44,6 +56,25 @@ class ConvertationFinishedAutoStkEventHandler(
                 logger.trace { "Got ConvertationFinishedEvent but Auto STK is disabled" }
                 Either.Right(EventProcessingResult.SKIPPED)
             }
+        }
+    }
+
+    // A notification failure must not mask the reason the task was rejected, and fetchUser throws
+    // for a user that no longer exists, so nothing here is allowed to escape into the event bus.
+    private fun notifyLimitExhausted(userId: String, error: DailyLimitExhausted) {
+        runCatching {
+            val user = userService.fetchUser(userId)
+
+            messageSender.sendResponse(
+                chatId = user.id,
+                user = user,
+                message = error.toStkLimitExhaustedMessage(),
+                navigation = listOf(
+                    listOf(MainScreenButton),
+                )
+            )
+        }.onFailure {
+            logger.warn(it) { "Unable to tell user $userId about the exhausted daily stk limit" }
         }
     }
 

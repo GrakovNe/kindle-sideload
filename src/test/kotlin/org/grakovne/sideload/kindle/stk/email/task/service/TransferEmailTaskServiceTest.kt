@@ -2,7 +2,7 @@ package org.grakovne.sideload.kindle.stk.email.task.service
 
 import ch.qos.logback.classic.Level
 import org.grakovne.sideload.kindle.TestDatabase
-import org.grakovne.sideload.kindle.converter.StkLimitExhausted
+import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailTask
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailTaskStatus
 import org.grakovne.sideload.kindle.stk.email.task.repository.TransferEmailTaskDao
@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -29,7 +31,7 @@ class TransferEmailTaskServiceTest : TestDatabase() {
         val properties = ConfigurationProperties()
         properties.token = "test-token"
         properties.level = Level.INFO
-        properties.userStkDailyLimit = 2
+        properties.userStkDailyLimit = LIMIT
         sut = TransferEmailTaskService(dao, properties)
     }
 
@@ -46,18 +48,26 @@ class TransferEmailTaskServiceTest : TestDatabase() {
     }
 
     @Test
-    fun `rejects the submission once the daily allowance is exceeded`() {
-        // the limit is enforced with a strict '>', so up to limit + 1 tasks
-        // are accepted before StkLimitExhausted is returned
+    fun `accepts exactly the daily allowance and rejects the submission beyond it`() {
         assertTrue(sut.submitTask("user-1", "env-1").isRight())
-        assertTrue(sut.submitTask("user-1", "env-2").isRight())
-        assertTrue(sut.submitTask("user-1", "env-3").isRight())
 
-        val result = sut.submitTask("user-1", "env-4")
+        val atLimit = sut.submitTask("user-1", "env-2")
+        assertTrue(atLimit.isRight(), "the ${LIMIT}th task of the day must still be accepted")
+
+        val result = sut.submitTask("user-1", "env-3")
 
         assertTrue(result.isLeft())
-        assertEquals(StkLimitExhausted, result.swap().getOrNull())
-        assertEquals(3, dao.count())
+        val error = result.swap().getOrNull()
+        assertTrue(error is DailyLimitExhausted, "expected the daily limit error, got: $error")
+        assertEquals(
+            DailyLimitExhausted(
+                limit = LIMIT,
+                resetAt = LocalDate.now(ZoneOffset.UTC).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()
+            ),
+            error,
+            "the allowance is granted again at the start of the next UTC day"
+        )
+        assertEquals(2, dao.count())
     }
 
     @Test
@@ -127,4 +137,8 @@ class TransferEmailTaskServiceTest : TestDatabase() {
         failReason = null,
         status = status
     )
+
+    private companion object {
+        const val LIMIT = 2
+    }
 }

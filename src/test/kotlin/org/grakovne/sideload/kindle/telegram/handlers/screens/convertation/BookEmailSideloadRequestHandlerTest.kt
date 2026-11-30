@@ -5,12 +5,13 @@ import com.pengrad.telegrambot.model.CallbackQuery
 import com.pengrad.telegrambot.model.Update
 import kotlinx.coroutines.runBlocking
 import org.grakovne.sideload.kindle.common.navigation.ButtonService
-import org.grakovne.sideload.kindle.converter.StkLimitExhausted
 import org.grakovne.sideload.kindle.events.core.EventProcessingResult
+import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
 import org.grakovne.sideload.kindle.stk.email.task.domain.InternalError
 import org.grakovne.sideload.kindle.stk.email.task.service.TransferEmailTaskService
 import org.grakovne.sideload.kindle.telegram.domain.ButtonPressedEvent
 import org.grakovne.sideload.kindle.telegram.navigation.StkFailedMessage
+import org.grakovne.sideload.kindle.telegram.navigation.StkLimitExhaustedMessage
 import org.grakovne.sideload.kindle.telegram.navigation.StkSubmittedMessage
 import org.grakovne.sideload.kindle.telegram.sender.MessageWithNavigationSender
 import org.grakovne.sideload.kindle.telegram.state.service.UserActivityStateService
@@ -25,6 +26,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.grakovne.sideload.kindle.common.navigation.domain.Message as DomainMessage
@@ -88,10 +90,26 @@ class BookEmailSideloadRequestHandlerTest {
     }
 
     @Test
-    fun `maps a task submission failure to the internal error and sends the failed message`() {
+    fun `sends the limit message with the allowance and the reset time when the daily limit is exhausted`() {
         press("SendConvertedToEmailButton#env-42")
         whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42"))
-            .thenReturn(Either.Left(StkLimitExhausted))
+            .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
+        whenever(userService.fetchUser("user-1")).thenReturn(user)
+
+        val result = runBlocking { handler.handleEvent(event) }
+
+        assertEquals(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))), result)
+
+        val messageCaptor = argumentCaptor<DomainMessage>()
+        verify(messageSender).sendResponse(eq("user-1"), eq(user), messageCaptor.capture(), any())
+        assertEquals(StkLimitExhaustedMessage(limit = 50, resetAt = "00:00 UTC"), messageCaptor.firstValue)
+    }
+
+    @Test
+    fun `sends the failed message for any other submission error`() {
+        press("SendConvertedToEmailButton#env-42")
+        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42"))
+            .thenReturn(Either.Left(InternalError))
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 
         val result = runBlocking { handler.handleEvent(event) }

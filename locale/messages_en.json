@@ -173,6 +173,11 @@
     "template": "Something went wrong, and the files couldn't be sent to E-Mail. If you didn't set E-Mail yet, it could be done in the Settings\n\nIf E-Mail set already, please contact @maxgrakov."
   },
   {
+    "name": "StkLimitExhaustedMessage",
+    "type": "HTML",
+    "template": "You've sent ${limit} books today, which is the daily limit. Sending will be available again ${resetAt}."
+  },
+  {
     "name": "StkSubmittedMessage",
     "type": "HTML",
     "template": "Sending. Everything will be ready in a few seconds."

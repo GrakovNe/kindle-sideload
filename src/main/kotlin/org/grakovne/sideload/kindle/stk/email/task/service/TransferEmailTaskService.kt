@@ -1,8 +1,8 @@
 package org.grakovne.sideload.kindle.stk.email.task.service
 
 import arrow.core.Either
-import org.grakovne.sideload.kindle.converter.ConvertationError
-import org.grakovne.sideload.kindle.converter.StkLimitExhausted
+import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
+import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailError
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailTask
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailTaskStatus
 import org.grakovne.sideload.kindle.stk.email.task.repository.TransferEmailTaskDao
@@ -26,7 +26,7 @@ class TransferEmailTaskService(
     fun submitTask(
         userId: String,
         environmentId: String
-    ): Either<ConvertationError, Unit> {
+    ): Either<TransferEmailError, Unit> {
         val entity = TransferEmailTask(
             id = UUID.randomUUID(),
             userId = userId,
@@ -36,10 +36,17 @@ class TransferEmailTaskService(
             failReason = null
         )
 
-        val userTodayTasks = findByUserAndDate(userId, LocalDate.now()).size
+        val today = LocalDate.now(ZoneOffset.UTC)
+        val userTodayTasks = findByUserAndDate(userId, today).size
+        val limit = configurationProperties.userStkDailyLimit
 
-        if (userTodayTasks > configurationProperties.userStkDailyLimit) {
-            return Either.Left(StkLimitExhausted)
+        if (userTodayTasks >= limit) {
+            return Either.Left(
+                DailyLimitExhausted(
+                    limit = limit,
+                    resetAt = today.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()
+                )
+            )
         }
 
         return repository
