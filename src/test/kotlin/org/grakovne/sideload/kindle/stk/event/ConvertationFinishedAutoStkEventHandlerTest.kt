@@ -2,15 +2,22 @@ package org.grakovne.sideload.kindle.stk.event
 
 import arrow.core.Either
 import kotlinx.coroutines.runBlocking
-import org.grakovne.sideload.kindle.converter.StkLimitExhausted
+import org.grakovne.sideload.kindle.common.navigation.domain.Message
 import org.grakovne.sideload.kindle.events.core.EventProcessingResult
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedEvent
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedStatus
+import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
 import org.grakovne.sideload.kindle.stk.email.task.domain.InternalError
 import org.grakovne.sideload.kindle.stk.email.task.service.TransferEmailTaskService
+import org.grakovne.sideload.kindle.telegram.handlers.screens.settings.MainScreenButton
+import org.grakovne.sideload.kindle.telegram.navigation.StkLimitExhaustedMessage
+import org.grakovne.sideload.kindle.telegram.sender.MessageWithNavigationSender
 import org.grakovne.sideload.kindle.user.common.OutputFormat
 import org.grakovne.sideload.kindle.user.preferences.domain.UserPreferences
 import org.grakovne.sideload.kindle.user.preferences.service.UserPreferencesService
+import org.grakovne.sideload.kindle.user.reference.domain.Type
+import org.grakovne.sideload.kindle.user.reference.domain.User
+import org.grakovne.sideload.kindle.user.reference.service.UserService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
@@ -21,6 +28,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -29,16 +37,25 @@ class ConvertationFinishedAutoStkEventHandlerTest {
 
     private val userPreferencesService = mock<UserPreferencesService>()
     private val transferEmailTaskService = mock<TransferEmailTaskService>()
+    private val messageSender = mock<MessageWithNavigationSender>()
+    private val userService = mock<UserService>()
+
+    private val user = User("user-1", "en", Type.FREE_USER, null)
 
     private lateinit var sut: ConvertationFinishedAutoStkEventHandler
 
     @BeforeEach
     fun setUp() {
-        sut = ConvertationFinishedAutoStkEventHandler(userPreferencesService, transferEmailTaskService)
+        sut = ConvertationFinishedAutoStkEventHandler(
+            userPreferencesService,
+            transferEmailTaskService,
+            messageSender,
+            userService
+        )
     }
 
     @Test
-    fun `skips the event when the conversion failed`() = runBlocking {
+    fun `skips the event when the conversion failed`() = runBlocking<Unit> {
         val result = sut.handleEvent(
             event(status = ConvertationFinishedStatus.FAILED, environmentId = "env-1")
         )
@@ -48,7 +65,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     }
 
     @Test
-    fun `submits the stk task when auto stk is enabled and the environment is known`() = runBlocking {
+    fun `submits the stk task when auto stk is enabled and the environment is known`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
         whenever(transferEmailTaskService.submitTask(any(), anyOrNull()))
@@ -65,7 +82,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     }
 
     @Test
-    fun `skips the event when auto stk is enabled but the environment id is missing`() = runBlocking {
+    fun `skips the event when auto stk is enabled but the environment id is missing`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
 
@@ -76,7 +93,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     }
 
     @Test
-    fun `skips the event when auto stk is disabled`() = runBlocking {
+    fun `skips the event when auto stk is disabled`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = false))
 
@@ -87,16 +104,57 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     }
 
     @Test
-    fun `reports the internal error when the stk task cannot be submitted`() = runBlocking {
+    fun `reports the internal error when the stk task cannot be submitted`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
         whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1")))
-            .thenReturn(Either.Left(StkLimitExhausted))
+            .thenReturn(Either.Left(InternalError))
 
         val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1"))
 
         assertTrue(result.isLeft())
         assertEquals(InternalError, result.swap().getOrNull())
+        verify(messageSender, never()).sendResponse(any<String>(), any(), any(), any())
+    }
+
+    @Test
+    fun `tells the user about the daily limit when the auto stk task is rejected by it`() = runBlocking<Unit> {
+        whenever(userPreferencesService.fetchPreferences(eq("user-1")))
+            .thenReturn(preferences(automaticStk = true))
+        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1")))
+            .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
+        whenever(userService.fetchUser("user-1")).thenReturn(user)
+
+        val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1"))
+
+        assertEquals(
+            Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))),
+            result,
+            "the limit reason must survive the handler"
+        )
+
+        val messageCaptor = argumentCaptor<Message>()
+        verify(messageSender).sendResponse(
+            chatId = eq("user-1"),
+            user = eq(user),
+            message = messageCaptor.capture(),
+            navigation = eq(listOf(listOf(MainScreenButton)))
+        )
+        assertEquals(StkLimitExhaustedMessage(limit = 50, resetAt = "00:00 UTC"), messageCaptor.firstValue)
+    }
+
+    @Test
+    fun `keeps reporting the limit when the user cannot be reached`() = runBlocking<Unit> {
+        whenever(userPreferencesService.fetchPreferences(eq("user-1")))
+            .thenReturn(preferences(automaticStk = true))
+        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1")))
+            .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
+        whenever(userService.fetchUser("user-1")).thenThrow(NoSuchElementException("User user-1 not found"))
+
+        val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1"))
+
+        assertTrue(result.isLeft())
+        assertTrue(result.swap().getOrNull() is DailyLimitExhausted)
     }
 
     private fun event(

@@ -1,6 +1,7 @@
 package org.grakovne.sideload.kindle.common.mail
 
 import arrow.core.Either
+import mu.KotlinLogging
 import org.springframework.mail.MailException
 import org.springframework.mail.javamail.JavaMailSender
 import org.springframework.mail.javamail.MimeMessageHelper
@@ -26,6 +27,11 @@ class MailSendingService(
 
         mailSender.send(message).let { Either.Right(Unit) }
     } catch (ex: MailException) {
+        logger.warn { "Unable to send files to $address: ${ex.message}" }
         Either.Left(MailError.DELIVERY_ERROR)
+    }
+
+    companion object {
+        private val logger = KotlinLogging.logger { }
     }
 }

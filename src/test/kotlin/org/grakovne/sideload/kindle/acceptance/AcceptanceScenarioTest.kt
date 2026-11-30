@@ -19,7 +19,6 @@ import org.grakovne.sideload.kindle.common.FileDownloadService
 import org.grakovne.sideload.kindle.common.mail.MailSendingService
 import org.grakovne.sideload.kindle.converter.ConversionResult
 import org.grakovne.sideload.kindle.converter.ConverterService
-import org.grakovne.sideload.kindle.converter.StkLimitExhausted
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTask
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTaskStatus
 import org.grakovne.sideload.kindle.converter.task.periodic.ConvertSourceFilePeriodicService
@@ -36,6 +35,7 @@ import org.grakovne.sideload.kindle.metrics.web.MetricsEndpoint
 import org.grakovne.sideload.kindle.shelf.domain.ShelfItemStatus
 import org.grakovne.sideload.kindle.shelf.repository.ShelfItemDao
 import org.grakovne.sideload.kindle.shelf.service.ShelfService
+import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailTask
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailTaskStatus
 import org.grakovne.sideload.kindle.stk.email.task.periodic.StkEmailPeriodicService
@@ -65,6 +65,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import java.io.File
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -257,23 +259,36 @@ class AcceptanceScenarioTest {
 
     // AC-4 — STK daily limit.
     @Test
-    fun `AC-4 exceeding the daily stk limit is rejected and the user receives the stk failure message`() {
+    fun `AC-4 exceeding the daily stk limit is rejected and the user is told when it resets`() {
         val userId = "900004"
         prepareUserAndShelf(userId)
         val previousLimit = configurationProperties.userStkDailyLimit
         configurationProperties.userStkDailyLimit = 1
         try {
-            // the limit is enforced with a strict '>', so the third submission exceeds it
-            stkEmailTaskService.submitTask(userId, "ac4-env-1")
-            stkEmailTaskService.submitTask(userId, "ac4-env-2")
-            val exceeded = stkEmailTaskService.submitTask(userId, "ac4-env-3")
-            assertEquals(StkLimitExhausted, exceeded.swap().getOrNull())
+            // the whole allowance is granted, and the submission beyond it is rejected
+            assertTrue(stkEmailTaskService.submitTask(userId, "ac4-env-1").isRight())
+            val exceeded = stkEmailTaskService.submitTask(userId, "ac4-env-2")
+            val error = exceeded.swap().getOrNull()
+            assertTrue(error is DailyLimitExhausted, "expected the daily limit error, got: $error")
+            assertEquals(1, error.limit)
+            assertEquals(
+                LocalDate.now(ZoneOffset.UTC).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant(),
+                error.resetAt
+            )
 
-            // the manual STK button (SendConvertedToEmailButton) hits the same limit and replies with the failure message
-            eventSender.sendEvent(stkButtonEvent(userId, "ac4-env-3"))
+            // the manual STK button (SendConvertedToEmailButton) hits the same limit and replies with the limit message
+            eventSender.sendEvent(stkButtonEvent(userId, "ac4-env-2"))
             assertTrue(
+                replyTexts().any { it.contains("You've sent 1 books today, which is the daily limit") },
+                "the user must receive the stk limit message, got: ${replyTexts()}"
+            )
+            assertTrue(
+                replyTexts().any { it.contains("Sending will be available again 00:00 UTC") },
+                "the limit message must name the reset time, got: ${replyTexts()}"
+            )
+            assertFalse(
                 replyTexts().any { it.contains("Something went wrong, and the files couldn't be sent to E-Mail") },
-                "the user must receive the stk failure message, got: ${replyTexts()}"
+                "the daily limit must not be reported as a generic failure, got: ${replyTexts()}"
             )
         } finally {
             configurationProperties.userStkDailyLimit = previousLimit

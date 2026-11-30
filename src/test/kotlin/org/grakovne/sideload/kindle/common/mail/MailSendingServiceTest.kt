@@ -1,5 +1,8 @@
 package org.grakovne.sideload.kindle.common.mail
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import jakarta.mail.internet.MimeMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -8,6 +11,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.slf4j.LoggerFactory
 import org.springframework.mail.MailException
 import org.springframework.mail.MailSendException
 import org.springframework.mail.javamail.JavaMailSender
@@ -30,6 +34,21 @@ class MailSendingServiceTest {
     private val sut = MailSendingService(properties, mailSender)
 
     private val message: MimeMessage = mock()
+
+    private fun captureLogs(action: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(MailSendingService::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>()
+        appender.start()
+        logger.addAppender(appender)
+
+        try {
+            action()
+        } finally {
+            logger.detachAppender(appender)
+        }
+
+        return appender.list.map { it.formattedMessage }
+    }
 
     @Test
     fun `sends the file as an attachment and reports success`() {
@@ -55,6 +74,20 @@ class MailSendingServiceTest {
         assertTrue(result.isLeft())
         assertEquals(MailError.DELIVERY_ERROR, result.fold(ifLeft = { it }, ifRight = { throw AssertionError() }))
         verify(mailSender, never()).send(any<MimeMessage>())
+    }
+
+    @Test
+    fun `warns about the recipient and the failure reason when the sender fails`() {
+        whenever(mailSender.createMimeMessage()).thenThrow(MailSendException("smtp is down"))
+
+        val book = File(tempDir, "book.azw3").apply { writeText("fake azw3") }
+
+        val messages = captureLogs { sut.sendFile("kindle@example.com", listOf(book)) }
+
+        assertTrue(
+            messages.any { "kindle@example.com" in it && "smtp is down" in it },
+            "the recipient and the reason must be logged, got: $messages"
+        )
     }
 
     @Test

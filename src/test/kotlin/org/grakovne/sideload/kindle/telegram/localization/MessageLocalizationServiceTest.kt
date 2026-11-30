@@ -7,6 +7,7 @@ import org.grakovne.sideload.kindle.telegram.localization.adverisement.Advertisi
 import org.grakovne.sideload.kindle.telegram.navigation.FileConvertarionSuccessAutomaticStkMessage
 import org.grakovne.sideload.kindle.telegram.navigation.FileConvertarionSuccessMessage
 import org.grakovne.sideload.kindle.telegram.navigation.FileUploadFailedMessage
+import org.grakovne.sideload.kindle.telegram.navigation.StkLimitExhaustedMessage
 import org.grakovne.sideload.kindle.telegram.navigation.UserConfigurationRequestedMessage
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -151,6 +152,39 @@ class MessageLocalizationServiceTest {
         assertTrue(
             result.getOrNull()!!.text.contains("https://shelf.example.com/abcde"),
             "The shelf link was dropped for a user without a language: ${result.getOrNull()!!.text}"
+        )
+    }
+
+    @Test
+    fun `substitutes the allowance and the reset time into the russian limit template`() {
+        val result = sut.localize(StkLimitExhaustedMessage(limit = 50, resetAt = "00:00 UTC"), "ru")
+
+        assertTrue(result.isRight())
+        assertEquals(
+            "Сегодня уже отправлено 50 книг — это дневной лимит. Отправка снова станет доступна 00:00 UTC.",
+            result.getOrNull()!!.text
+        )
+    }
+
+    @Test
+    fun `substitutes the allowance and the reset time into the english limit template`() {
+        val result = sut.localize(StkLimitExhaustedMessage(limit = 50, resetAt = "00:00 UTC"), "en")
+
+        assertTrue(result.isRight())
+        assertEquals(
+            "You've sent 50 books today, which is the daily limit. Sending will be available again 00:00 UTC.",
+            result.getOrNull()!!.text
+        )
+    }
+
+    @Test
+    fun `keeps the limit message for a user without a language`() {
+        val result = sut.localize(StkLimitExhaustedMessage(limit = 50, resetAt = "00:00 UTC"), null)
+
+        assertTrue(result.isRight())
+        assertTrue(
+            result.getOrNull()!!.text.contains("00:00 UTC"),
+            "The reset time was dropped for a user without a language: ${result.getOrNull()!!.text}"
         )
     }
 
