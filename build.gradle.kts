@@ -1,9 +1,9 @@
 plugins {
-    id("org.springframework.boot") version "4.1.1"
+    id("org.springframework.boot") version "4.2.0"
     id("io.spring.dependency-management") version "1.1.7"
-    kotlin("jvm") version "2.4.10"
-    kotlin("plugin.spring") version "2.4.10"
-    id("org.jooq.jooq-codegen-gradle") version "3.21.8"
+    kotlin("jvm") version "2.4.21"
+    kotlin("plugin.spring") version "2.4.21"
+    id("org.jooq.jooq-codegen-gradle") version "3.21.10"
     id("org.jmailen.kotlinter") version "5.7.0"
     jacoco
 }
@@ -24,11 +24,11 @@ repositories {
 dependencies {
     // DDLDatabase: jOOQ generates the classes by parsing the Flyway migration
     // scripts directly, so db/migration is the single source of truth.
-    jooqCodegen("org.jooq:jooq-meta-extensions:3.21.8")
+    jooqCodegen("org.jooq:jooq-meta-extensions:3.21.10")
 
-    implementation("com.github.pengrad:java-telegram-bot-api:10.1.0")
+    implementation("com.github.pengrad:java-telegram-bot-api:10.4.0")
 
-    implementation("io.arrow-kt:arrow-core:2.2.3")
+    implementation("io.arrow-kt:arrow-core:2.3.0")
     implementation("org.apache.commons:commons-text:1.15.0")
     implementation("tools.jackson.module:jackson-module-kotlin")
 
@@ -39,13 +39,13 @@ dependencies {
     // Delivery-failure monitoring reads the sender mailbox over IMAP
     implementation("org.eclipse.angus:angus-mail")
 
-    implementation("org.jooq:jooq:3.21.8")
-    implementation("org.jooq:jooq-kotlin:3.21.8")
+    implementation("org.jooq:jooq:3.21.10")
+    implementation("org.jooq:jooq-kotlin:3.21.10")
 
     implementation("net.lingala.zip4j:zip4j:2.11.6")
-    implementation("org.apache.commons:commons-lang3:3.20.0")
+    implementation("org.apache.commons:commons-lang3:3.22.0")
 
-    implementation("com.ibm.icu:icu4j:78.3")
+    implementation("com.ibm.icu:icu4j:79.1")
 
     implementation("org.springframework.boot:spring-boot-starter-mail")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
@@ -70,14 +70,26 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     // the default converter configuration is parsed in tests to check it against the binary schema
     testImplementation("org.yaml:snakeyaml")
-    testImplementation("io.zonky.test:embedded-postgres:2.2.2")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:6.3.0")
+    testImplementation("io.zonky.test:embedded-postgres:2.2.3")
+    testImplementation("org.mockito.kotlin:mockito-kotlin:6.4.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
     testImplementation(kotlin("test"))
 }
 
+// ktlint 1.8.0 (bundled by kotlinter 5.7.0, the latest release) breaks on
+// kotlin-compiler-embeddable >= 2.4.21 with "Extensions storage is not registered".
+// KGP aligns every org.jetbrains.kotlin module in this configuration to the project's
+// Kotlin version, so pin the ktlint stack back to the 2.2.21 it ships with.
+configurations.named("ktlint") {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-")) {
+            useVersion("2.2.21")
+        }
+    }
+}
+
 jacoco {
-    toolVersion = "0.8.15"
+    toolVersion = "0.8.16"
 }
 
 jooq {
