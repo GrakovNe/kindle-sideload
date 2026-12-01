@@ -28,7 +28,7 @@ dependencies {
 
     implementation("com.github.pengrad:java-telegram-bot-api:10.4.0")
 
-    implementation("io.arrow-kt:arrow-core:2.3.0")
+    implementation("io.arrow-kt:arrow-core:2.3.0.1")
     implementation("org.apache.commons:commons-text:1.15.0")
     implementation("tools.jackson.module:jackson-module-kotlin")
 
