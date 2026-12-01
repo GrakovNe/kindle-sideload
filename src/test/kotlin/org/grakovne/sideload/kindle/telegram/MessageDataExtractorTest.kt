@@ -2,7 +2,6 @@ package org.grakovne.sideload.kindle.telegram
 
 import com.pengrad.telegrambot.model.CallbackQuery
 import com.pengrad.telegrambot.model.Chat
-import com.pengrad.telegrambot.model.ChatMemberUpdated
 import com.pengrad.telegrambot.model.Message
 import com.pengrad.telegrambot.model.Update
 import com.pengrad.telegrambot.model.User
@@ -19,22 +18,44 @@ class MessageDataExtractorTest {
     private val message = mock<Message>()
     private val callbackQuery = mock<CallbackQuery>()
     private val callbackMessage = mock<Message>()
-    private val chatMember = mock<ChatMemberUpdated>()
     private val chat = mock<Chat>()
     private val from = mock<User>()
     private val callbackFrom = mock<User>()
 
-    private fun callbackQueryWithMessage(): CallbackQuery {
+    private fun stubMessage(id: Long, messageId: Int = 1) {
+        whenever(from.id()).thenReturn(id)
+        whenever(message.from()).thenReturn(from)
+        whenever(message.messageId()).thenReturn(messageId)
+        whenever(message.chat()).thenReturn(chat)
+    }
+
+    private fun stubCallbackQuery() {
+        whenever(callbackFrom.id()).thenReturn(44L)
+        whenever(callbackQuery.from()).thenReturn(callbackFrom)
+        whenever(callbackMessage.chat()).thenReturn(chat)
         whenever(callbackQuery.message()).thenReturn(callbackMessage)
-        return callbackQuery
     }
 
     @Test
-    fun `fetches the unique identifier from the message`() {
+    fun `fetches the unique identifier from the chat and the message id`() {
+        stubMessage(id = 11, messageId = 42)
         whenever(update.message()).thenReturn(message)
-        whenever(message.messageId()).thenReturn(42)
+        whenever(chat.id()).thenReturn(-100777L)
 
-        assertEquals("42", update.fetchUniqueIdentifier())
+        assertEquals("-100777:42", update.fetchUniqueIdentifier())
+    }
+
+    @Test
+    fun `separates same message ids coming from different chats`() {
+        stubMessage(id = 11, messageId = 42)
+        whenever(update.message()).thenReturn(message)
+        whenever(chat.id()).thenReturn(-1001L)
+        val fromGroup = update.fetchUniqueIdentifier()
+
+        whenever(chat.id()).thenReturn(-2002L)
+        val fromAnotherGroup = update.fetchUniqueIdentifier()
+
+        assertTrue(fromGroup != fromAnotherGroup, "message id alone is not unique across chats")
     }
 
     @Test
@@ -68,65 +89,86 @@ class MessageDataExtractorTest {
     }
 
     @Test
-    fun `fetches the user id from the my chat member`() {
-        whenever(update.myChatMember()).thenReturn(chatMember)
-        whenever(chatMember.chat()).thenReturn(chat)
-        whenever(chat.id()).thenReturn(5L)
+    fun `fetches the chat id from the message chat`() {
+        stubMessage(id = 11)
+        whenever(update.message()).thenReturn(message)
+        whenever(chat.id()).thenReturn(-10045L)
 
-        assertEquals("5", update.fetchUserId())
+        assertEquals("-10045", update.fetchChatId())
     }
 
     @Test
-    fun `fetches the user id from the message chat`() {
-        whenever(update.myChatMember()).thenReturn(null)
-        whenever(update.message()).thenReturn(message)
-        whenever(message.chat()).thenReturn(chat)
-        whenever(chat.id()).thenReturn(11L)
+    fun `fetches the chat id from the callback query message chat`() {
+        stubCallbackQuery()
+        whenever(update.message()).thenReturn(null)
+        whenever(update.callbackQuery()).thenReturn(callbackQuery)
+        whenever(chat.id()).thenReturn(-10099L)
 
-        assertEquals("11", update.fetchUserId())
+        assertEquals("-10099", update.fetchChatId())
     }
 
     @Test
-    fun `fetches the user id from the message sender when the chat id is absent`() {
-        whenever(update.myChatMember()).thenReturn(null)
+    fun `returns no chat id when the update carries none`() {
+        whenever(update.message()).thenReturn(null)
+        whenever(update.callbackQuery()).thenReturn(null)
+
+        assertEquals(null, update.fetchChatId())
+    }
+
+    @Test
+    fun `falls back to the sender private chat when the callback has no originating message`() {
+        val sender = mock<User>()
+        whenever(sender.id()).thenReturn(44L)
+        whenever(callbackQuery.from()).thenReturn(sender)
+
+        whenever(update.message()).thenReturn(null)
+        whenever(update.callbackQuery()).thenReturn(callbackQuery)
+
+        assertEquals("44", update.fetchReplyChatId())
+    }
+
+    @Test
+    fun `falls back to a random identifier for a message with no chat`() {
+        val orphan = mock<Message>()
+        whenever(orphan.messageId()).thenReturn(42)
+        whenever(update.message()).thenReturn(orphan)
+        whenever(update.callbackQuery()).thenReturn(null)
+
+        val id = update.fetchUniqueIdentifier()
+
+        assertTrue(id.matches(Regex("[0-9a-f-]{36}")), "must stay total, got $id")
+    }
+
+    @Test
+    fun `fetches the user id from the message sender, not the chat`() {
+        stubMessage(id = 22)
         whenever(update.message()).thenReturn(message)
-        whenever(message.chat()).thenReturn(chat)
-        whenever(chat.id()).thenReturn(null)
-        whenever(message.from()).thenReturn(from)
-        whenever(from.id()).thenReturn(22L)
+        whenever(chat.id()).thenReturn(-10045L)
 
         assertEquals("22", update.fetchUserId())
     }
 
     @Test
-    fun `fetches the user id from the callback query chat`() {
-        whenever(update.myChatMember()).thenReturn(null)
+    fun `fetches the user id from the callback query sender`() {
+        stubCallbackQuery()
         whenever(update.message()).thenReturn(null)
-        val callbackWithMessage = callbackQueryWithMessage()
-        whenever(update.callbackQuery()).thenReturn(callbackWithMessage)
-        whenever(callbackMessage.chat()).thenReturn(chat)
-        whenever(chat.id()).thenReturn(33L)
-
-        assertEquals("33", update.fetchUserId())
-    }
-
-    @Test
-    fun `fetches the user id from the callback query sender when the chat id is absent`() {
-        whenever(update.myChatMember()).thenReturn(null)
-        whenever(update.message()).thenReturn(null)
-        val callbackWithMessage = callbackQueryWithMessage()
-        whenever(update.callbackQuery()).thenReturn(callbackWithMessage)
-        whenever(callbackMessage.chat()).thenReturn(chat)
-        whenever(chat.id()).thenReturn(null)
-        whenever(callbackQuery.from()).thenReturn(callbackFrom)
-        whenever(callbackFrom.id()).thenReturn(44L)
+        whenever(update.callbackQuery()).thenReturn(callbackQuery)
 
         assertEquals("44", update.fetchUserId())
     }
 
     @Test
+    fun `keeps the sender and the chat distinct in a group chat`() {
+        stubMessage(id = 777)
+        whenever(update.message()).thenReturn(message)
+        whenever(chat.id()).thenReturn(-10045L)
+
+        assertEquals("777", update.fetchUserId())
+        assertEquals("-10045", update.fetchChatId())
+    }
+
+    @Test
     fun `throws when the user id cannot be extracted`() {
-        whenever(update.myChatMember()).thenReturn(null)
         whenever(update.message()).thenReturn(null)
         whenever(update.callbackQuery()).thenReturn(null)
 
@@ -135,8 +177,8 @@ class MessageDataExtractorTest {
 
     @Test
     fun `fetches the language from the message sender`() {
+        stubMessage(id = 11)
         whenever(update.message()).thenReturn(message)
-        whenever(message.from()).thenReturn(from)
         whenever(from.languageCode()).thenReturn("ru")
 
         assertEquals("ru", update.fetchLanguage())
@@ -144,8 +186,8 @@ class MessageDataExtractorTest {
 
     @Test
     fun `defaults to english when the message sender has no language`() {
+        stubMessage(id = 11)
         whenever(update.message()).thenReturn(message)
-        whenever(message.from()).thenReturn(from)
         whenever(from.languageCode()).thenReturn(null)
 
         assertEquals("en", update.fetchLanguage())
@@ -153,10 +195,9 @@ class MessageDataExtractorTest {
 
     @Test
     fun `fetches the language from the callback query sender`() {
+        stubCallbackQuery()
         whenever(update.message()).thenReturn(null)
-        val callbackWithMessage = callbackQueryWithMessage()
-        whenever(update.callbackQuery()).thenReturn(callbackWithMessage)
-        whenever(callbackQuery.from()).thenReturn(callbackFrom)
+        whenever(update.callbackQuery()).thenReturn(callbackQuery)
         whenever(callbackFrom.languageCode()).thenReturn("ru")
 
         assertEquals("ru", update.fetchLanguage())

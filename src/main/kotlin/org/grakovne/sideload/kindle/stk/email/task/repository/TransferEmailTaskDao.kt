@@ -24,6 +24,7 @@ class TransferEmailTaskDao(
             .set(TRANSFER_EMAIL_TASK.CREATED_AT, toDb(task.createdAt))
             .set(TRANSFER_EMAIL_TASK.FAIL_REASON, task.failReason)
             .set(TRANSFER_EMAIL_TASK.STATUS, task.status.name)
+            .set(TRANSFER_EMAIL_TASK.CHAT_ID, task.chatId)
             .onConflict(TRANSFER_EMAIL_TASK.ID)
             .doUpdate()
             .set(TRANSFER_EMAIL_TASK.USER_ID, task.userId)
@@ -31,6 +32,7 @@ class TransferEmailTaskDao(
             .set(TRANSFER_EMAIL_TASK.CREATED_AT, toDb(task.createdAt))
             .set(TRANSFER_EMAIL_TASK.FAIL_REASON, task.failReason)
             .set(TRANSFER_EMAIL_TASK.STATUS, task.status.name)
+            .set(TRANSFER_EMAIL_TASK.CHAT_ID, task.chatId)
             .execute()
         return task
     }
@@ -123,6 +125,7 @@ class TransferEmailTaskDao(
             environmentId = environmentId!!,
             createdAt = fromDb(createdAt!!),
             failReason = failReason,
-            status = TransferEmailTaskStatus.valueOf(status!!)
+            status = TransferEmailTaskStatus.valueOf(status!!),
+            chatId = chatId
         )
 }

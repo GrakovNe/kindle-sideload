@@ -21,7 +21,7 @@ import org.grakovne.sideload.kindle.telegram.ConfigurationProperties
 import org.grakovne.sideload.kindle.telegram.domain.PreparedButton
 import org.grakovne.sideload.kindle.telegram.domain.PreparedMessage
 import org.grakovne.sideload.kindle.telegram.domain.error.LocalizationError
-import org.grakovne.sideload.kindle.telegram.fetchUserId
+import org.grakovne.sideload.kindle.telegram.fetchReplyChatId
 import org.grakovne.sideload.kindle.telegram.localization.MessageLocalizationService
 import org.grakovne.sideload.kindle.telegram.localization.NavigationLocalizationService
 import org.grakovne.sideload.kindle.telegram.localization.template.MessageType
@@ -128,7 +128,7 @@ class MessageWithNavigationSender(
     }
 
     private fun fetchResponseTarget(origin: Update): ResponseTarget {
-        val chatId = origin.fetchUserId()
+        val chatId = origin.fetchReplyChatId()
 
         if (!configurationProperties.interactiveMessageEditing) {
             return ResponseTarget.Send(chatId)

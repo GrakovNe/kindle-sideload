@@ -10,7 +10,8 @@ data class ConvertationTask(
     val createdAt: Instant,
     val failReason: String?,
     val status: ConvertationTaskStatus,
-    val fileName: String?
+    val fileName: String?,
+    val chatId: String? = null
 )
 
 enum class ConvertationTaskStatus {

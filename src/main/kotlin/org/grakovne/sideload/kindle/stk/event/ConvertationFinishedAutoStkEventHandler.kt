@@ -41,10 +41,10 @@ class ConvertationFinishedAutoStkEventHandler(
                     .also { logger.error { "Got ConvertationFinishedEvent but Auto STK is enabled, but environment id is null" } }
 
                 transferEmailTaskService
-                    .submitTask(event.userId, environmentId = environmentId)
+                    .submitTask(event.userId, environmentId = environmentId, chatId = event.destinationChatId)
                     .mapLeft { error ->
                         if (error is DailyLimitExhausted) {
-                            notifyLimitExhausted(event.userId, error)
+                            notifyLimitExhausted(event.destinationChatId, event.userId, error)
                         }
 
                         error
@@ -61,12 +61,12 @@ class ConvertationFinishedAutoStkEventHandler(
 
     // A notification failure must not mask the reason the task was rejected, and fetchUser throws
     // for a user that no longer exists, so nothing here is allowed to escape into the event bus.
-    private fun notifyLimitExhausted(userId: String, error: DailyLimitExhausted) {
+    private fun notifyLimitExhausted(chatId: String, userId: String, error: DailyLimitExhausted) {
         runCatching {
             val user = userService.fetchUser(userId)
 
             messageSender.sendResponse(
-                chatId = user.id,
+                chatId = chatId,
                 user = user,
                 message = error.toStkLimitExhaustedMessage(),
                 navigation = listOf(

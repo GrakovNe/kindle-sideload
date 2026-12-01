@@ -37,7 +37,7 @@ class StkFinishHandler(
             OutputFormat.AZW3 ->
                 messageSender
                     .sendResponse(
-                        chatId = user.id,
+                        chatId = event.destinationChatId,
                         user = user,
                         message = StkSuccessAzwMessage,
                         navigation = listOf(
@@ -48,7 +48,7 @@ class StkFinishHandler(
             else ->
                 messageSender
                     .sendResponse(
-                        chatId = user.id,
+                        chatId = event.destinationChatId,
                         user = user,
                         message = StkSuccessMessage,
                         navigation = listOf(
@@ -63,7 +63,7 @@ class StkFinishHandler(
 
         messageSender
             .sendResponse(
-                chatId = user.id,
+                chatId = event.destinationChatId,
                 user = user,
                 message = StkFailedMessage,
                 navigation = listOf(

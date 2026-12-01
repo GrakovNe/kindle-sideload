@@ -5,8 +5,13 @@ import org.grakovne.sideload.kindle.events.core.Event
 
 data class StkFinishedEvent(
     val userId: String,
-    val status: StkFinishedStatus
-) : Event(StkFinished)
+    val status: StkFinishedStatus,
+    val chatId: String? = null,
+) : Event(StkFinished) {
+
+    /** See [ConvertationFinishedEvent.destinationChatId]. */
+    val destinationChatId: String get() = chatId ?: userId
+}
 
 enum class StkFinishedStatus {
     SUCCESS,

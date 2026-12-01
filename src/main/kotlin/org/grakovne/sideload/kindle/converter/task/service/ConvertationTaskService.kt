@@ -27,7 +27,8 @@ class ConvertationTaskService(
     fun submitTask(
         user: User,
         sourceFileUrl: String,
-        fileName: String
+        fileName: String,
+        chatId: String? = null,
     ): Either<ConvertationError, Unit> {
         val entity = ConvertationTask(
             id = UUID.randomUUID(),
@@ -36,7 +37,8 @@ class ConvertationTaskService(
             createdAt = Instant.now(),
             status = ConvertationTaskStatus.ACTIVE,
             failReason = null,
-            fileName = fileName
+            fileName = fileName,
+            chatId = chatId,
         )
 
         return repository

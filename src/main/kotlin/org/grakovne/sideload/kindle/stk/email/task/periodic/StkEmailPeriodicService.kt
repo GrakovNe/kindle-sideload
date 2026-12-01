@@ -51,13 +51,15 @@ class StkEmailPeriodicService(
                 ifLeft = {
                     StkFinishedEvent(
                         userId = task.userId,
-                        status = StkFinishedStatus.FAILED
+                        status = StkFinishedStatus.FAILED,
+                        chatId = task.chatId,
                     )
                 },
                 ifRight = {
                     StkFinishedEvent(
                         userId = task.userId,
-                        status = StkFinishedStatus.SUCCESS
+                        status = StkFinishedStatus.SUCCESS,
+                        chatId = task.chatId,
                     )
                 }
             )

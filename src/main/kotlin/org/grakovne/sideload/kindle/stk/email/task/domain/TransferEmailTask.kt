@@ -9,7 +9,8 @@ data class TransferEmailTask(
     val environmentId: String,
     val createdAt: Instant,
     val failReason: String?,
-    val status: TransferEmailTaskStatus
+    val status: TransferEmailTaskStatus,
+    val chatId: String? = null
 )
 
 enum class TransferEmailTaskStatus {

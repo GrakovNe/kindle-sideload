@@ -65,6 +65,7 @@ class ConvertSourceFilePeriodicServiceTest {
         assertEquals(listOf(downloaded), event.output)
         assertEquals("env-1", event.environmentId)
         assertEquals(null, event.failureReason)
+        assertEquals("-100777", event.chatId, "the finished book must go back to the chat it was requested in")
 
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService).updateTask(tasks.capture())
@@ -141,13 +142,14 @@ class ConvertSourceFilePeriodicServiceTest {
         verify(taskService, org.mockito.kotlin.never()).updateTask(any<ConvertationTask>())
     }
 
-    private fun task() = ConvertationTask(
+    private fun task(chatId: String? = "-100777") = ConvertationTask(
         id = UUID.randomUUID(),
         userId = "user-1",
         sourceFileUrl = "https://example.com/book.fb2",
         createdAt = Instant.parse("2026-08-01T00:00:00Z"),
         failReason = null,
         status = ConvertationTaskStatus.ACTIVE,
-        fileName = "book.fb2"
+        fileName = "book.fb2",
+        chatId = chatId
     )
 }

@@ -9,6 +9,7 @@ import org.grakovne.sideload.kindle.stk.email.task.domain.InternalError
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailError
 import org.grakovne.sideload.kindle.stk.email.task.service.TransferEmailTaskService
 import org.grakovne.sideload.kindle.telegram.domain.ButtonPressedEvent
+import org.grakovne.sideload.kindle.telegram.fetchReplyChatId
 import org.grakovne.sideload.kindle.telegram.handlers.common.ButtonPressedEventHandler
 import org.grakovne.sideload.kindle.telegram.handlers.screens.settings.MainScreenButton
 import org.grakovne.sideload.kindle.telegram.navigation.StkFailedMessage
@@ -38,7 +39,7 @@ class BookEmailSideloadRequestHandler(
         val environmentId = Button.fetchButtonPayload(event.update.callbackQuery().data())
 
         return transferEmailTaskService
-            .submitTask(event.user.id, environmentId = environmentId)
+            .submitTask(event.user.id, environmentId = environmentId, chatId = event.update.fetchReplyChatId())
     }
 
     override fun sendSuccessfulResponse(event: ButtonPressedEvent) {
@@ -46,7 +47,7 @@ class BookEmailSideloadRequestHandler(
 
         messageSender
             .sendResponse(
-                chatId = user.id,
+                chatId = event.update.fetchReplyChatId(),
                 user = user,
                 message = StkSubmittedMessage,
                 navigation = emptyList()
@@ -63,7 +64,7 @@ class BookEmailSideloadRequestHandler(
 
         messageSender
             .sendResponse(
-                chatId = user.id,
+                chatId = event.update.fetchReplyChatId(),
                 user = user,
                 message = message,
                 navigation = listOf(

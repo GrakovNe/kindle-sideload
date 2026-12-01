@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import java.util.UUID
+import kotlin.test.assertEquals
 
 class ConvertationTaskDaoTest : TestDatabase() {
 
@@ -70,13 +71,42 @@ class ConvertationTaskDaoTest : TestDatabase() {
         assertOnly(emptyList(), found.map { it.createdAt })
     }
 
+    @Test
+    fun `persists the chat the task was submitted from`() {
+        val saved = dao.save(task(createdAt = Instant.parse("2026-08-01T00:00:00Z"), chatId = "-100777"))
+
+        val found = dao.findById(saved.id)
+
+        assertEquals("-100777", found?.chatId, "conversion is async, the reply chat must outlive the update")
+    }
+
+    @Test
+    fun `keeps the chat id through a status update`() {
+        val saved = dao.save(task(createdAt = Instant.parse("2026-08-01T00:00:00Z"), chatId = "-100777"))
+
+        dao.save(saved.copy(status = ConvertationTaskStatus.SUCCESS))
+
+        assertEquals("-100777", dao.findById(saved.id)?.chatId)
+    }
+
+    @Test
+    fun `allows a null chat for tasks submitted before group chats were supported`() {
+        val saved = dao.save(task(createdAt = Instant.parse("2026-08-01T00:00:00Z"), chatId = null))
+
+        assertEquals(null, dao.findById(saved.id)?.chatId)
+    }
+
     private fun assertOnly(expected: List<Instant>, actual: List<Instant>) {
         if (expected.sorted() != actual.sorted()) {
             throw AssertionError("expected $expected but was $actual")
         }
     }
 
-    private fun task(createdAt: Instant, status: ConvertationTaskStatus = ConvertationTaskStatus.ACTIVE) =
+    private fun task(
+        createdAt: Instant,
+        status: ConvertationTaskStatus = ConvertationTaskStatus.ACTIVE,
+        chatId: String? = "-100777"
+    ) =
         ConvertationTask(
             id = UUID.randomUUID(),
             userId = "user-1",
@@ -84,6 +114,7 @@ class ConvertationTaskDaoTest : TestDatabase() {
             createdAt = createdAt,
             failReason = null,
             status = status,
-            fileName = "book.fb2"
+            fileName = "book.fb2",
+            chatId = chatId
         )
 }

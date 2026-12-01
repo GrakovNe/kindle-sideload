@@ -14,6 +14,7 @@ import org.grakovne.sideload.kindle.converter.task.service.ConvertationTaskServi
 import org.grakovne.sideload.kindle.events.core.EventProcessingResult
 import org.grakovne.sideload.kindle.telegram.domain.ButtonPressedEvent
 import org.grakovne.sideload.kindle.telegram.domain.FileUploadFailedReason
+import org.grakovne.sideload.kindle.telegram.fetchReplyChatId
 import org.grakovne.sideload.kindle.telegram.handlers.common.InputRequiredEventHandler
 import org.grakovne.sideload.kindle.telegram.handlers.screens.main.RequestConvertationPromptButton
 import org.grakovne.sideload.kindle.telegram.navigation.FileConvertationRequestedMessage
@@ -75,7 +76,12 @@ class BookConversionRequestHandler(
             .let { bot.getFullFilePath(it) }
 
         return convertationTaskService
-            .submitTask(user = event.user, sourceFileUrl = sourceUrl, fileName = file.fileName())
+            .submitTask(
+                user = event.user,
+                sourceFileUrl = sourceUrl,
+                fileName = file.fileName(),
+                chatId = event.update.fetchReplyChatId(),
+            )
             .mapLeft { TaskQueueingError }
     }
 

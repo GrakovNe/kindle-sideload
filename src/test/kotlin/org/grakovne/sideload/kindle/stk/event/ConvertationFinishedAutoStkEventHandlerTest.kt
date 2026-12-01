@@ -55,6 +55,27 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     }
 
     @Test
+    fun `queues the stk task and the limit notice in the chat the book came from`() = runBlocking<Unit> {
+        whenever(userPreferencesService.fetchPreferences(eq("user-1")))
+            .thenReturn(preferences(automaticStk = true))
+        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1"), eq("-100777")))
+            .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
+        whenever(userService.fetchUser("user-1")).thenReturn(user)
+
+        sut.handleEvent(
+            event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1", chatId = "-100777")
+        )
+
+        verify(transferEmailTaskService).submitTask("user-1", environmentId = "env-1", chatId = "-100777")
+        verify(messageSender).sendResponse(
+            chatId = eq("-100777"),
+            user = eq(user),
+            message = any(),
+            navigation = eq(listOf(listOf(MainScreenButton)))
+        )
+    }
+
+    @Test
     fun `skips the event when the conversion failed`() = runBlocking<Unit> {
         val result = sut.handleEvent(
             event(status = ConvertationFinishedStatus.FAILED, environmentId = "env-1")
@@ -68,7 +89,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     fun `submits the stk task when auto stk is enabled and the environment is known`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
-        whenever(transferEmailTaskService.submitTask(any(), anyOrNull()))
+        whenever(transferEmailTaskService.submitTask(any(), anyOrNull(), anyOrNull()))
             .thenReturn(Either.Right(Unit))
 
         val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1"))
@@ -76,7 +97,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
         assertEquals(Either.Right(EventProcessingResult.PROCESSED), result)
         val userCaptor = argumentCaptor<String>()
         val envCaptor = argumentCaptor<String>()
-        verify(transferEmailTaskService).submitTask(userCaptor.capture(), envCaptor.capture())
+        verify(transferEmailTaskService).submitTask(userCaptor.capture(), envCaptor.capture(), anyOrNull())
         assertEquals("user-1", userCaptor.firstValue)
         assertEquals("env-1", envCaptor.firstValue)
     }
@@ -89,7 +110,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
         val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = null))
 
         assertEquals(Either.Right(EventProcessingResult.SKIPPED), result)
-        verify(transferEmailTaskService, never()).submitTask(any(), anyOrNull())
+        verify(transferEmailTaskService, never()).submitTask(any(), anyOrNull(), anyOrNull())
     }
 
     @Test
@@ -100,14 +121,14 @@ class ConvertationFinishedAutoStkEventHandlerTest {
         val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1"))
 
         assertEquals(Either.Right(EventProcessingResult.SKIPPED), result)
-        verify(transferEmailTaskService, never()).submitTask(any(), anyOrNull())
+        verify(transferEmailTaskService, never()).submitTask(any(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `reports the internal error when the stk task cannot be submitted`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
-        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1")))
+        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1"), anyOrNull()))
             .thenReturn(Either.Left(InternalError))
 
         val result = sut.handleEvent(event(status = ConvertationFinishedStatus.SUCCESS, environmentId = "env-1"))
@@ -121,7 +142,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     fun `tells the user about the daily limit when the auto stk task is rejected by it`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
-        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1")))
+        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1"), anyOrNull()))
             .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 
@@ -147,7 +168,7 @@ class ConvertationFinishedAutoStkEventHandlerTest {
     fun `keeps reporting the limit when the user cannot be reached`() = runBlocking<Unit> {
         whenever(userPreferencesService.fetchPreferences(eq("user-1")))
             .thenReturn(preferences(automaticStk = true))
-        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1")))
+        whenever(transferEmailTaskService.submitTask(eq("user-1"), eq("env-1"), anyOrNull()))
             .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
         whenever(userService.fetchUser("user-1")).thenThrow(NoSuchElementException("User user-1 not found"))
 
@@ -159,13 +180,15 @@ class ConvertationFinishedAutoStkEventHandlerTest {
 
     private fun event(
         status: ConvertationFinishedStatus,
-        environmentId: String?
+        environmentId: String?,
+        chatId: String? = null,
     ) = ConvertationFinishedEvent(
         userId = "user-1",
         status = status,
         log = "log",
         output = emptyList(),
-        environmentId = environmentId
+        environmentId = environmentId,
+        chatId = chatId,
     )
 
     private fun preferences(automaticStk: Boolean) = UserPreferences(

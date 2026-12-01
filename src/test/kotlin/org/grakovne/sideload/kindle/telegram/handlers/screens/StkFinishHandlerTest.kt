@@ -46,6 +46,41 @@ class StkFinishHandlerTest {
     }
 
     @Test
+    fun `sends the success notice to the chat the request came from`() {
+        whenever(userService.fetchUser("user-1")).thenReturn(user())
+        whenever(userPreferencesService.fetchPreferences("user-1")).thenReturn(preferences(OutputFormat.EPUB))
+
+        sut.sendSuccessfulResponse(StkFinishedEvent("user-1", StkFinishedStatus.SUCCESS, chatId = "-100777"))
+
+        val chatCaptor = argumentCaptor<String>()
+        verify(messageSender).sendResponse(chatCaptor.capture(), any(), any(), any())
+        assertEquals("-100777", chatCaptor.firstValue)
+    }
+
+    @Test
+    fun `falls back to the private chat when the request carries no chat`() {
+        whenever(userService.fetchUser("user-1")).thenReturn(user())
+        whenever(userPreferencesService.fetchPreferences("user-1")).thenReturn(preferences(OutputFormat.EPUB))
+
+        sut.sendSuccessfulResponse(StkFinishedEvent("user-1", StkFinishedStatus.SUCCESS))
+
+        val chatCaptor = argumentCaptor<String>()
+        verify(messageSender).sendResponse(chatCaptor.capture(), any(), any(), any())
+        assertEquals("user-1", chatCaptor.firstValue)
+    }
+
+    @Test
+    fun `sends the failure notice to the chat the request came from`() {
+        whenever(userService.fetchUser("user-1")).thenReturn(user())
+
+        sut.sendFailureResponse(StkFinishedEvent("user-1", StkFinishedStatus.FAILED, chatId = "-100777"), UnknownError)
+
+        val chatCaptor = argumentCaptor<String>()
+        verify(messageSender).sendResponse(chatCaptor.capture(), any(), any(), any())
+        assertEquals("-100777", chatCaptor.firstValue)
+    }
+
+    @Test
     fun `reports processed when stk finished successfully`() {
         whenever(userService.fetchUser("user-1")).thenReturn(user())
         whenever(userPreferencesService.fetchPreferences("user-1")).thenReturn(preferences(OutputFormat.EPUB))

@@ -161,18 +161,21 @@ class StkEmailPeriodicServiceTest {
         val event = eventCaptor.firstValue
         assertEquals(userId, event.userId)
         assertEquals(status, event.status)
+        assertEquals("-100777", event.chatId, "the stk notice must go back to the chat the request came from")
     }
 
     private fun task(
         userId: String = "user-1",
-        environmentId: String = "env-1"
+        environmentId: String = "env-1",
+        chatId: String? = "-100777"
     ) = TransferEmailTask(
         id = UUID.randomUUID(),
         userId = userId,
         environmentId = environmentId,
         createdAt = Instant.now(),
         failReason = null,
-        status = TransferEmailTaskStatus.ACTIVE
+        status = TransferEmailTaskStatus.ACTIVE,
+        chatId = chatId
     )
 
     private fun preferences(email: String?) = UserPreferences(

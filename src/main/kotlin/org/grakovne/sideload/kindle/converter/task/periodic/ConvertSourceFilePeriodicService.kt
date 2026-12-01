@@ -67,7 +67,8 @@ class ConvertSourceFilePeriodicService(
                         log = if (it is FatalError) "Fatal Error occurred on file processing. " else it.details ?: "",
                         output = emptyList(),
                         environmentId = it.environmentId,
-                        failureReason = it
+                        failureReason = it,
+                        chatId = task.chatId,
                     )
                 },
                 ifRight = {
@@ -76,7 +77,8 @@ class ConvertSourceFilePeriodicService(
                         status = ConvertationFinishedStatus.SUCCESS,
                         log = it.log,
                         output = it.output,
-                        environmentId = it.environmentId
+                        environmentId = it.environmentId,
+                        chatId = task.chatId,
                     )
                 }
             )

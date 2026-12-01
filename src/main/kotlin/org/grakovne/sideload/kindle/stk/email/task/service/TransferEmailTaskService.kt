@@ -25,7 +25,8 @@ class TransferEmailTaskService(
 
     fun submitTask(
         userId: String,
-        environmentId: String
+        environmentId: String,
+        chatId: String? = null,
     ): Either<TransferEmailError, Unit> {
         val entity = TransferEmailTask(
             id = UUID.randomUUID(),
@@ -33,7 +34,8 @@ class TransferEmailTaskService(
             environmentId = environmentId,
             createdAt = Instant.now(),
             status = TransferEmailTaskStatus.ACTIVE,
-            failReason = null
+            failReason = null,
+            chatId = chatId,
         )
 
         val today = LocalDate.now(ZoneOffset.UTC)

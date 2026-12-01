@@ -13,10 +13,12 @@ import org.grakovne.sideload.kindle.events.core.EventProcessingResult
 import org.grakovne.sideload.kindle.events.core.EventSender
 import org.grakovne.sideload.kindle.telegram.ConfigurationProperties
 import org.grakovne.sideload.kindle.telegram.domain.ButtonPressedEvent
+import org.grakovne.sideload.kindle.telegram.fetchAuthor
 import org.grakovne.sideload.kindle.telegram.fetchLanguage
 import org.grakovne.sideload.kindle.telegram.fetchUniqueIdentifier
 import org.grakovne.sideload.kindle.telegram.fetchUserId
 import org.grakovne.sideload.kindle.telegram.handlers.UnprocessedIncomingEventService
+import org.grakovne.sideload.kindle.telegram.isBotAuthored
 import org.grakovne.sideload.kindle.telegram.message.reference.domain.MessageStatus
 import org.grakovne.sideload.kindle.telegram.message.reference.service.MessageReferenceService
 import org.grakovne.sideload.kindle.telegram.sender.ResponseSender
@@ -48,6 +50,16 @@ class MessageListenersConfiguration(
             .forEach { update ->
                 if (null == update.message() && null == update.callbackQuery()) {
                     logger.debug { "Skipping update ${update.updateId()} with neither message nor callback query payload" }
+                    return@forEach
+                }
+
+                if (update.isBotAuthored()) {
+                    logger.debug { "Skipping update ${update.updateId()} authored by a bot" }
+                    return@forEach
+                }
+
+                if (null == update.fetchAuthor()) {
+                    logger.debug { "Skipping update ${update.updateId()} with no human author" }
                     return@forEach
                 }
 

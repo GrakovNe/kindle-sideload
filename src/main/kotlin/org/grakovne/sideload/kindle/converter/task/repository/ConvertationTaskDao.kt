@@ -25,6 +25,7 @@ class ConvertationTaskDao(
             .set(CONVERTATION_TASK.FAIL_REASON, task.failReason)
             .set(CONVERTATION_TASK.STATUS, task.status.name)
             .set(CONVERTATION_TASK.FILE_NAME, task.fileName)
+            .set(CONVERTATION_TASK.CHAT_ID, task.chatId)
             .onConflict(CONVERTATION_TASK.ID)
             .doUpdate()
             .set(CONVERTATION_TASK.USER_ID, task.userId)
@@ -101,6 +102,7 @@ class ConvertationTaskDao(
             createdAt = fromDb(createdAt!!),
             failReason = failReason,
             status = ConvertationTaskStatus.valueOf(status!!),
-            fileName = fileName
+            fileName = fileName,
+            chatId = chatId
         )
 }

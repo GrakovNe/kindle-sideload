@@ -2,6 +2,8 @@ package org.grakovne.sideload.kindle.telegram.handlers.screens.convertation
 
 import arrow.core.Either
 import com.pengrad.telegrambot.model.CallbackQuery
+import com.pengrad.telegrambot.model.Chat
+import com.pengrad.telegrambot.model.Message
 import com.pengrad.telegrambot.model.Update
 import kotlinx.coroutines.runBlocking
 import org.grakovne.sideload.kindle.common.navigation.ButtonService
@@ -20,6 +22,7 @@ import org.grakovne.sideload.kindle.user.reference.domain.User
 import org.grakovne.sideload.kindle.user.reference.service.UserService
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -52,25 +55,33 @@ class BookEmailSideloadRequestHandlerTest {
     private val callbackQuery: CallbackQuery = mock()
     private val event = ButtonPressedEvent(update, user)
 
+    private val groupChatId = -100777L
+
     private fun press(data: String) {
+        val pressedMessage: Message = mock()
+        val chat: Chat = mock()
+        whenever(chat.id()).thenReturn(groupChatId)
+        whenever(pressedMessage.chat()).thenReturn(chat)
+
         whenever(update.callbackQuery()).thenReturn(callbackQuery)
         whenever(callbackQuery.data()).thenReturn(data)
+        whenever(callbackQuery.message()).thenReturn(pressedMessage)
         whenever(buttonService.instance(data)).thenReturn(SendConvertedToEmailButton(environmentId = data.substringAfterLast('#')))
     }
 
     @Test
     fun `submits the transfer task with the environment id parsed from the button payload`() {
         press("SendConvertedToEmailButton#env-42")
-        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42")).thenReturn(Either.Right(Unit))
+        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42", chatId = "-100777")).thenReturn(Either.Right(Unit))
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 
         val result = runBlocking { handler.handleEvent(event) }
 
         assertEquals(Either.Right(EventProcessingResult.PROCESSED), result)
-        verify(transferEmailTaskService).submitTask("user-1", environmentId = "env-42")
+        verify(transferEmailTaskService).submitTask("user-1", environmentId = "env-42", chatId = "-100777")
 
         val messageCaptor = argumentCaptor<DomainMessage>()
-        verify(messageSender).sendResponse(eq("user-1"), eq(user), messageCaptor.capture(), any())
+        verify(messageSender).sendResponse(eq("-100777"), eq(user), messageCaptor.capture(), any())
         assertTrue(messageCaptor.firstValue is StkSubmittedMessage)
     }
 
@@ -85,14 +96,14 @@ class BookEmailSideloadRequestHandlerTest {
         val result = runBlocking { handler.handleEvent(event) }
 
         assertEquals(Either.Right(EventProcessingResult.SKIPPED), result)
-        verify(transferEmailTaskService, never()).submitTask(any(), any())
+        verify(transferEmailTaskService, never()).submitTask(any(), any(), anyOrNull())
         verify(messageSender, never()).sendResponse(any<String>(), any(), any(), any())
     }
 
     @Test
     fun `sends the limit message with the allowance and the reset time when the daily limit is exhausted`() {
         press("SendConvertedToEmailButton#env-42")
-        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42"))
+        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42", chatId = "-100777"))
             .thenReturn(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))))
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 
@@ -101,14 +112,14 @@ class BookEmailSideloadRequestHandlerTest {
         assertEquals(Either.Left(DailyLimitExhausted(limit = 50, resetAt = Instant.parse("2026-12-01T00:00:00Z"))), result)
 
         val messageCaptor = argumentCaptor<DomainMessage>()
-        verify(messageSender).sendResponse(eq("user-1"), eq(user), messageCaptor.capture(), any())
+        verify(messageSender).sendResponse(eq("-100777"), eq(user), messageCaptor.capture(), any())
         assertEquals(StkLimitExhaustedMessage(limit = 50, resetAt = "00:00 UTC"), messageCaptor.firstValue)
     }
 
     @Test
     fun `sends the failed message for any other submission error`() {
         press("SendConvertedToEmailButton#env-42")
-        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42"))
+        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42", chatId = "-100777"))
             .thenReturn(Either.Left(InternalError))
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 
@@ -117,20 +128,20 @@ class BookEmailSideloadRequestHandlerTest {
         assertEquals(Either.Left(InternalError), result)
 
         val messageCaptor = argumentCaptor<DomainMessage>()
-        verify(messageSender).sendResponse(eq("user-1"), eq(user), messageCaptor.capture(), any())
+        verify(messageSender).sendResponse(eq("-100777"), eq(user), messageCaptor.capture(), any())
         assertTrue(messageCaptor.firstValue is StkFailedMessage)
     }
 
     @Test
     fun `sends the submitted message with the user's chat id when the task is accepted`() {
         press("SendConvertedToEmailButton#env-42")
-        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42")).thenReturn(Either.Right(Unit))
+        whenever(transferEmailTaskService.submitTask("user-1", environmentId = "env-42", chatId = "-100777")).thenReturn(Either.Right(Unit))
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 
         runBlocking { handler.handleEvent(event) }
 
         val messageCaptor = argumentCaptor<DomainMessage>()
-        verify(messageSender).sendResponse(eq("user-1"), eq(user), messageCaptor.capture(), any())
+        verify(messageSender).sendResponse(eq("-100777"), eq(user), messageCaptor.capture(), any())
         assertTrue(messageCaptor.firstValue is StkSubmittedMessage)
     }
 }

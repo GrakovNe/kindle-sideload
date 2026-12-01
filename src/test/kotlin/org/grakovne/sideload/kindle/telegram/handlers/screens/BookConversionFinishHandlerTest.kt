@@ -115,6 +115,55 @@ class BookConversionFinishHandlerTest {
     }
 
     @Test
+    fun `sends the converted file and the message to the chat the book arrived in`() {
+        whenever(userService.fetchUser("user-1")).thenReturn(user)
+        whenever(userPreferencesService.fetchPreferences("user-1")).thenReturn(preferences(automaticStk = false))
+        whenever(shelfService.fetchShelfLink("user-1")).thenReturn("https://shelf.example.com/abcde")
+        whenever(bot.execute(any<SendDocument>())).thenReturn(mock<SendResponse>())
+
+        sut.sendSuccessfulResponse(
+            ConvertationFinishedEvent(
+                userId = "user-1",
+                status = ConvertationFinishedStatus.SUCCESS,
+                log = "log",
+                output = listOf(File("book.azw3")),
+                environmentId = "env-1",
+                chatId = "-100777"
+            )
+        )
+
+        val documentCaptor = argumentCaptor<SendDocument>()
+        verify(bot).execute(documentCaptor.capture())
+        assertEquals("-100777", documentCaptor.firstValue.parameters["chat_id"])
+
+        val chatCaptor = argumentCaptor<String>()
+        verify(messageSender).sendResponse(chatCaptor.capture(), any(), any(), any())
+        assertEquals("-100777", chatCaptor.firstValue)
+    }
+
+    @Test
+    fun `sends the failure message to the chat the book arrived in`() {
+        whenever(userService.fetchUser("user-1")).thenReturn(user)
+
+        sut.sendFailureResponse(
+            ConvertationFinishedEvent(
+                userId = "user-1",
+                status = ConvertationFinishedStatus.FAILED,
+                log = "log",
+                output = emptyList(),
+                environmentId = "env-1",
+                failureReason = FileNotSupported,
+                chatId = "-100777"
+            ),
+            UnknownError
+        )
+
+        val chatCaptor = argumentCaptor<String>()
+        verify(messageSender).sendResponse(chatCaptor.capture(), any(), any(), any())
+        assertEquals("-100777", chatCaptor.firstValue)
+    }
+
+    @Test
     fun `sends the unsupported message when the failure reason is an unsupported file`() {
         whenever(userService.fetchUser("user-1")).thenReturn(user)
 

@@ -48,7 +48,7 @@ class BookConversionFinishHandler(
         runBlocking {
             event
                 .output
-                .map { SendDocument(event.userId, it) }
+                .map { SendDocument(event.destinationChatId, it) }
                 .map { bot.execute(it) }
         }
             .also { sendSuccessMessage(event, user) }
@@ -59,7 +59,7 @@ class BookConversionFinishHandler(
             userPreferencesService.fetchPreferences(user.id).automaticStk -> {
                 messageSender
                     .sendResponse(
-                        chatId = user.id,
+                        chatId = event.destinationChatId,
                         user = user,
                         message = FileConvertarionSuccessAutomaticStkMessage(
                             result = event.log,
@@ -72,7 +72,7 @@ class BookConversionFinishHandler(
             event.output.isEmpty() -> {
                 messageSender
                     .sendResponse(
-                        chatId = user.id,
+                        chatId = event.destinationChatId,
                         user = user,
                         message = FileConvertarionSuccessEmptyOutputMessage(event.log),
                         navigation = listOf(
@@ -84,7 +84,7 @@ class BookConversionFinishHandler(
             else -> {
                 messageSender
                     .sendResponse(
-                        chatId = user.id,
+                        chatId = event.destinationChatId,
                         user = user,
                         message = FileConvertarionSuccessMessage(shelfService.fetchShelfLink(event.userId)),
                         navigation = listOf(
@@ -101,7 +101,7 @@ class BookConversionFinishHandler(
 
         messageSender
             .sendResponse(
-                chatId = user.id,
+                chatId = event.destinationChatId,
                 user = user,
                 message = event.failureReason.toMessage(event.log),
                 navigation = listOf(listOf(MainScreenButton))

@@ -94,12 +94,14 @@ class MessageListenersConfigurationTest {
 
     @Test
     fun `does not answer any callback query for a plain message`() {
-        whenever(messageReferenceService.fetchMessage("5")).thenReturn(null)
+        whenever(messageReferenceService.fetchMessage("100:5")).thenReturn(null)
 
+        val sender = humanSender()
         val message = mock<Message>()
         whenever(message.messageId()).thenReturn(5)
         val messageChat = chatWithId(100L)
         whenever(message.chat()).thenReturn(messageChat)
+        whenever(message.from()).thenReturn(sender)
         whenever(message.text()).thenReturn("hello")
 
         val update = mock<Update>()
@@ -127,12 +129,14 @@ class MessageListenersConfigurationTest {
 
     @Test
     fun `still processes other updates of the same batch after a skipped one`() {
-        whenever(messageReferenceService.fetchMessage("5")).thenReturn(null)
+        whenever(messageReferenceService.fetchMessage("100:5")).thenReturn(null)
 
+        val sender = humanSender()
         val message = mock<Message>()
         whenever(message.messageId()).thenReturn(5)
         val messageChat = chatWithId(100L)
         whenever(message.chat()).thenReturn(messageChat)
+        whenever(message.from()).thenReturn(sender)
 
         val update = mock<Update>()
         whenever(update.message()).thenReturn(message)
@@ -141,7 +145,96 @@ class MessageListenersConfigurationTest {
         listener.process(listOf(myChatMemberUpdate(), update))
 
         verify(eventSender).sendEvent(any())
-        verify(messageReferenceService).markAsProcessed("5")
+        verify(messageReferenceService).markAsProcessed("100:5")
+    }
+
+    @Test
+    fun `drops an update authored by a bot without touching the pipeline`() {
+        val sender = botSender()
+        val message = mock<Message>()
+        whenever(message.messageId()).thenReturn(9)
+        val botChat = chatWithId(-100555L)
+        whenever(message.chat()).thenReturn(botChat)
+        whenever(message.from()).thenReturn(sender)
+
+        val update = mock<Update>()
+        whenever(update.updateId()).thenReturn(1)
+        whenever(update.message()).thenReturn(message)
+        whenever(update.callbackQuery()).thenReturn(null)
+
+        listener.process(listOf(update))
+
+        verify(eventSender, never()).sendEvent(any())
+        verify(userService, never()).fetchOrCreateUser(any(), any())
+        verify(messageReferenceService, never()).markAsProcessed(any())
+    }
+
+    @Test
+    fun `still processes the human message that follows a bot message in the same batch`() {
+        whenever(messageReferenceService.fetchMessage("100:6")).thenReturn(null)
+
+        val botAuthor = botSender()
+        val botMessage = mock<Message>()
+        whenever(botMessage.messageId()).thenReturn(5)
+        val botChat = chatWithId(100L)
+        whenever(botMessage.chat()).thenReturn(botChat)
+        whenever(botMessage.from()).thenReturn(botAuthor)
+
+        val botUpdate = mock<Update>()
+        whenever(botUpdate.updateId()).thenReturn(1)
+        whenever(botUpdate.message()).thenReturn(botMessage)
+        whenever(botUpdate.callbackQuery()).thenReturn(null)
+
+        val humanAuthor = humanSender()
+        val humanMessage = mock<Message>()
+        whenever(humanMessage.messageId()).thenReturn(6)
+        val humanChat = chatWithId(100L)
+        whenever(humanMessage.chat()).thenReturn(humanChat)
+        whenever(humanMessage.from()).thenReturn(humanAuthor)
+
+        val humanUpdate = mock<Update>()
+        whenever(humanUpdate.updateId()).thenReturn(2)
+        whenever(humanUpdate.message()).thenReturn(humanMessage)
+        whenever(humanUpdate.callbackQuery()).thenReturn(null)
+
+        listener.process(listOf(botUpdate, humanUpdate))
+
+        verify(eventSender).sendEvent(any())
+        verify(messageReferenceService).markAsProcessed("100:6")
+    }
+
+    @Test
+    fun `drops a channel post that has no human author`() {
+        val message = mock<Message>()
+        whenever(message.messageId()).thenReturn(7)
+        val channelChat = chatWithId(-100999L)
+        whenever(message.chat()).thenReturn(channelChat)
+        whenever(message.from()).thenReturn(null)
+
+        val update = mock<Update>()
+        whenever(update.updateId()).thenReturn(3)
+        whenever(update.message()).thenReturn(message)
+        whenever(update.callbackQuery()).thenReturn(null)
+
+        listener.process(listOf(update))
+
+        verify(eventSender, never()).sendEvent(any())
+        verify(userService, never()).fetchOrCreateUser(any(), any())
+    }
+
+    private fun humanSender(): com.pengrad.telegrambot.model.User {
+        val sender = mock<com.pengrad.telegrambot.model.User>()
+        whenever(sender.isBot()).thenReturn(false)
+        whenever(sender.id()).thenReturn(100L)
+        whenever(sender.languageCode()).thenReturn("en")
+        return sender
+    }
+
+    private fun botSender(): com.pengrad.telegrambot.model.User {
+        val sender = mock<com.pengrad.telegrambot.model.User>()
+        whenever(sender.isBot()).thenReturn(true)
+        whenever(sender.id()).thenReturn(4242L)
+        return sender
     }
 
     private fun myChatMemberUpdate(): Update {
