@@ -1,10 +1,15 @@
 package org.grakovne.sideload.kindle.stk.email.delivery.imap
 
+import jakarta.mail.MessagingException
+import jakarta.mail.Part
 import jakarta.mail.Session
 import jakarta.mail.internet.MimeMessage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import java.io.IOException
 import java.util.Properties
 
 class MimeTextExtractorTest {
@@ -143,6 +148,41 @@ class MimeTextExtractorTest {
         )
 
         assertEquals("", text)
+    }
+
+    @Test
+    fun `skips a part that cannot be inspected`() {
+        val part: Part = mock()
+        whenever(part.isMimeType("text/plain")).thenThrow(MessagingException("unreadable part"))
+
+        assertEquals("", MimeTextExtractor.textOf(part))
+    }
+
+    @Test
+    fun `skips a part whose content cannot be read`() {
+        val part: Part = mock()
+        whenever(part.isMimeType("text/plain")).thenReturn(true)
+        whenever(part.content).thenThrow(IOException("unreadable content"))
+
+        assertEquals("", MimeTextExtractor.textOf(part))
+    }
+
+    @Test
+    fun `decodes content delivered as a stream`() {
+        val part: Part = mock()
+        whenever(part.isMimeType("text/plain")).thenReturn(true)
+        whenever(part.content).thenReturn("Status: 5.7.1".byteInputStream())
+
+        assertEquals("Status: 5.7.1", MimeTextExtractor.textOf(part))
+    }
+
+    @Test
+    fun `stringifies content of an unexpected type`() {
+        val part: Part = mock()
+        whenever(part.isMimeType("text/plain")).thenReturn(true)
+        whenever(part.content).thenReturn(42)
+
+        assertEquals("42", MimeTextExtractor.textOf(part))
     }
 
     private fun extract(raw: String): String =

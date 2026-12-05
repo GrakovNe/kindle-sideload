@@ -57,7 +57,8 @@ class ImapMailboxReader(
         )
     }
 
-    private fun connect(): Store =
+    /** Overridable so tests can hand in a mocked [Store] instead of a real IMAP connection. */
+    internal open fun connect(): Store =
         Session.getInstance(Properties()).getStore(PROTOCOL).also {
             it.connect(properties.host, properties.port, properties.username, properties.password)
         }
