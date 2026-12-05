@@ -63,7 +63,54 @@ lines at Block I, because that block's null-language fix removes a dead branch).
 | Block K — `telegram` state & message references | 68.4 % | 1 542 / 2 254 | committed |
 | Block L — `telegram` event handlers | 82.3 % | 1 854 / 2 254 | committed |
 | Blocks M + N — `metrics`, `telegram.logging` | 84.3 % | 1 901 / 2 254 | committed |
-| AC-1…AC-6 — acceptance scenarios | 86.0 % | 1 939 / 2 254 | committed |
+| AC-1…AC-7 — acceptance scenarios | 86.0 % | 1 939 / 2 254 | committed |
+
+The table above predates the coverage-gap pass below: its denominator (2 254) counted handwritten
+sources only, while the current JaCoCo report-level counter (5 421 lines) additionally includes the
+jOOQ-generated classes. Handwritten-only coverage is measured by excluding generated packages.
+
+## Coverage-gap pass (branch `test-coverage-gaps`)
+
+Goal: close the handwritten-code coverage gap — 407 fully-missed handwritten lines at the start of
+the pass. Categories of missed lines were triaged as: (1) generated code — excluded, never tested;
+(2) handwritten code that needs no test (`main`, data classes, config defaults, network bodies with
+tested seams); (3) handwritten code that does need tests — all closed.
+
+Completed (each step committed green, suite + lint + return-type guard):
+
+1. **Silently-skipped tests fixed.** Five `@Test` methods with non-void expression bodies were
+   silently skipped by JUnit 5; fixed with `runBlocking<Unit>` / assertions, plus a
+   `TestMethodReturnTypeGuardTest` that fails the build if any `@Test` returns non-`Unit` again.
+2. **Dead code removed** (~120 lines): unused DAO utilities across 9 DAOs,
+   `EpubBypassConverterService.bypassBook`, an unreachable null-guard in
+   `BookEmailSideloadRequestHandler`, and the dead `MessageType.PLAIN` branches (plus the `type`
+   parameter and `setParseMode` extensions) in `MessageWithNavigationSender`.
+3. **Gap-closing tests**: screen-handler edges, settings/main/upload/activity-metrics handlers,
+   advanced/fetch-user/fetch-default/configuration-remove handlers, DAO tests
+   (`ConverterBinaryReferenceDaoTest`, `UserNotificationDao.markFailed`, `UserDao.touchLastActivity`),
+   IMAP scan-protocol tests via an `internal open fun connect()` seam overridden in tests,
+   `MimeTextExtractor` branches, service/handler edge branches (`UserNotificationService`
+   undeliverable/failed/retry, `UserConverterConfigurationService` not-found / unwritable-asset /
+   copy-failure, `UserEnvironmentService` terminate failure, `BookConversionRequestHandler`
+   document-less pressed event, `GithubConverterBinaryFetchService` unable-to-store,
+   `SenderAddressAnnouncementService` unclaimable announcement row, `MessageWithNavigationSender`
+   retryable notification failure, `ConvertationFileValidationRules`,
+   `ConverterBinaryPeriodicUpdateTask`), `MessageListenersConfiguration` dedup fall-through /
+   default-response / failure paths, and `PlatformService` Linux branches driven through
+   `sun.arch.data.model` / `os.arch` system properties.
+
+Result: **handwritten fully-missed lines 407 → 26**; handwritten line coverage 3 504 / 3 530 =
+**99.3 %**. Overall report-level counter: 3 916 / 5 421 = 72.2 % (the remainder is jOOQ-generated
+code, category 1).
+
+The 26 remaining fully-missed handwritten lines are deliberate:
+
+| Source | Lines | Why no test |
+| --- | --- | --- |
+| `PlatformService` | 11 | Windows / macOS / unknown-OS branches gated by static `SystemUtils.IS_OS_*` constants, not host-reachable without an OS switch; the dynamic-property branches are covered. |
+| `LocalizationService` | 6 | Branches need a corrupted/missing file inside the real `locale/` directory; the `Instant` field branch has no production `Message` user. Left untouched deliberately. |
+| `ImapMailboxReader.connect()` | 3 | Real network body; the scan protocol is tested through the `connect()` seam instead. |
+| `KindleSideloadApplication.main`, `GithubRelease`, `InputRequiredEventHandler`, `ButtonPressedEventHandler`, `InstantFormatter` | 6 | Category 2: entry point, data class, and one-line declarations exercised indirectly. |
 
 ## Bugs found and fixed
 
@@ -241,6 +288,8 @@ Driven through the real `EventSender` + services + embedded PostgreSQL:
   that terminates the environment and deactivates its shelf items.
 - **AC-6 — Conversation prompt → book upload.** Pressing the prompt button, then uploading a file,
   submits a conversion task (state machine via `UserActivityStateService`).
+- **AC-7 — Metrics endpoint protection.** The daily metrics endpoint is guarded by the admin bearer
+  token and reports the day's activity for an authenticated caller.
 
 ## Per-block execution checklist
 
