@@ -8,6 +8,7 @@ import com.pengrad.telegrambot.model.Chat
 import com.pengrad.telegrambot.model.ChatMemberUpdated
 import com.pengrad.telegrambot.model.Message
 import com.pengrad.telegrambot.model.Update
+import kotlinx.coroutines.runBlocking
 import org.grakovne.sideload.kindle.events.core.EventProcessingResult
 import org.grakovne.sideload.kindle.events.core.EventSender
 import org.grakovne.sideload.kindle.telegram.ConfigurationProperties
@@ -89,6 +90,39 @@ class MessageListenersConfigurationTest {
 
         verify(responseSender).answerCallbackQuery("callback-1")
         verify(eventSender, never()).sendEvent(any())
+        verify(messageReferenceService, never()).markAsProcessed(any())
+    }
+
+    @Test
+    fun `processes a duplicate whose stored status is not processed yet`() {
+        whenever(messageReferenceService.fetchMessage("callback-1"))
+            .thenReturn(MessageReference(id = "callback-1", status = MessageStatus.UNKNOWN))
+
+        listener.process(listOf(callbackUpdate()))
+
+        verify(eventSender).sendEvent(any())
+        verify(messageReferenceService).markAsProcessed("callback-1")
+    }
+
+    @Test
+    fun `sends the default response when no listener processed the message`() {
+        whenever(messageReferenceService.fetchMessage("callback-1")).thenReturn(null)
+        whenever(eventSender.sendEvent(any())).thenReturn(listOf(Either.Right(EventProcessingResult.SKIPPED)))
+
+        listener.process(listOf(callbackUpdate()))
+
+        runBlocking { verify(unprocessedIncomingEventService).handle(any()) }
+        verify(userMessageReportService).createReportEntry(any(), anyOrNull())
+    }
+
+    @Test
+    fun `swallows a failure while processing one message`() {
+        whenever(messageReferenceService.fetchMessage("callback-1")).thenReturn(null)
+        whenever(eventSender.sendEvent(any())).thenThrow(RuntimeException("boom"))
+
+        listener.process(listOf(callbackUpdate()))
+
+        verify(userMessageReportService, never()).createReportEntry(any(), anyOrNull())
         verify(messageReferenceService, never()).markAsProcessed(any())
     }
 
