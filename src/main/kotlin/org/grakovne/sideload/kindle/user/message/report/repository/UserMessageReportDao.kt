@@ -8,7 +8,6 @@ import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.UUID
 
 @Repository
 class UserMessageReportDao(
@@ -30,12 +29,6 @@ class UserMessageReportDao(
         return report
     }
 
-    fun findById(id: UUID): UserMessageReport? =
-        dsl.selectFrom(USER_MESSAGE_REPORT)
-            .where(USER_MESSAGE_REPORT.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
-
     fun findByCreatedAtGreaterThanAndCreatedAtLessThan(
         from: Instant,
         to: Instant
@@ -48,9 +41,6 @@ class UserMessageReportDao(
     }
 
     fun saveAll(reports: List<UserMessageReport>) = reports.forEach { save(it) }
-
-    fun findAll(): List<UserMessageReport> =
-        dsl.selectFrom(USER_MESSAGE_REPORT).fetch().map { it.toDomain() }
 
     fun count(): Int = dsl.fetchCount(USER_MESSAGE_REPORT)
 

@@ -8,7 +8,6 @@ import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.UUID
 
 @Repository
 class ConverterBinaryReferenceDao(
@@ -26,12 +25,6 @@ class ConverterBinaryReferenceDao(
         return reference
     }
 
-    fun findById(id: UUID): ConverterBinaryReference? =
-        dsl.selectFrom(CONVERTER_BINARY_REFERENCE)
-            .where(CONVERTER_BINARY_REFERENCE.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
-
     // published_at is nullable (V2__create_converter_binary_table.sql) and PostgreSQL sorts NULLs
     // first under ORDER BY ... DESC, so such a row would win here and then fail to map to the
     // non-nullable domain field. "Latest" means latest known publication date, so skip them.
@@ -42,15 +35,6 @@ class ConverterBinaryReferenceDao(
             .limit(1)
             .fetchOne()
             ?.let { it.toDomain() }
-
-    fun saveAll(references: List<ConverterBinaryReference>) = references.forEach { save(it) }
-
-    fun findAll(): List<ConverterBinaryReference> =
-        dsl.selectFrom(CONVERTER_BINARY_REFERENCE).fetch().map { it.toDomain() }
-
-    fun count(): Int = dsl.fetchCount(CONVERTER_BINARY_REFERENCE)
-
-    fun deleteAll() = dsl.deleteFrom(CONVERTER_BINARY_REFERENCE).execute()
 
     private fun toDb(instant: Instant): LocalDateTime =
         LocalDateTime.ofInstant(instant, ZoneOffset.UTC)

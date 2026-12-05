@@ -5,7 +5,6 @@ import mu.KotlinLogging
 import org.grakovne.sideload.kindle.common.navigation.ButtonService
 import org.grakovne.sideload.kindle.common.navigation.domain.Button
 import org.grakovne.sideload.kindle.stk.email.task.domain.DailyLimitExhausted
-import org.grakovne.sideload.kindle.stk.email.task.domain.InternalError
 import org.grakovne.sideload.kindle.stk.email.task.domain.TransferEmailError
 import org.grakovne.sideload.kindle.stk.email.task.service.TransferEmailTaskService
 import org.grakovne.sideload.kindle.telegram.domain.ButtonPressedEvent
@@ -31,10 +30,6 @@ class BookEmailSideloadRequestHandler(
     override fun getOperatingButtons() = listOf(SendConvertedToEmailButton::class.java)
 
     override fun processEvent(event: ButtonPressedEvent): Either<TransferEmailError, Unit> {
-        if (event.update.callbackQuery()?.data() == null) {
-            return Either.Left(InternalError)
-        }
-
         val environmentId = Button.fetchButtonPayload(event.update.callbackQuery().data())
 
         return transferEmailTaskService

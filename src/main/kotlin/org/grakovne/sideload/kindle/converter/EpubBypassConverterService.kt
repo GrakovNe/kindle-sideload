@@ -65,12 +65,6 @@ class EpubBypassConverterService(
             inputFile
         }
 
-    private fun bypassBook(
-        inputFile: File
-    ): File {
-        return inputFile
-    }
-
     companion object {
         private val logger = KotlinLogging.logger { }
     }

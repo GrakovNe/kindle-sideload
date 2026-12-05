@@ -33,12 +33,6 @@ class ShelfItemDao(
         return item
     }
 
-    fun findById(id: UUID): ShelfItem? =
-        dsl.selectFrom(SHELF_ITEM)
-            .where(SHELF_ITEM.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
-
     fun findByShelfIdAndStatus(shelfId: UUID, status: ShelfItemStatus): List<ShelfItem> {
         return dsl.selectFrom(SHELF_ITEM)
             .where(SHELF_ITEM.SHELF_ID.eq(shelfId))
@@ -52,11 +46,6 @@ class ShelfItemDao(
             .where(SHELF_ITEM.ENVIRONMENT_ID.eq(environmentId))
             .fetchOne()
             ?.let { it.toDomain() }
-
-    fun saveAll(items: List<ShelfItem>) = items.forEach { save(it) }
-
-    fun findAll(): List<ShelfItem> =
-        dsl.selectFrom(SHELF_ITEM).fetch().map { it.toDomain() }
 
     fun count(): Int = dsl.fetchCount(SHELF_ITEM)
 

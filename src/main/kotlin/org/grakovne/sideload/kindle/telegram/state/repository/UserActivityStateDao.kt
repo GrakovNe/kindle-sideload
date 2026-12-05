@@ -8,7 +8,6 @@ import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.UUID
 
 @Repository
 class UserActivityStateDao(
@@ -30,12 +29,6 @@ class UserActivityStateDao(
         return state
     }
 
-    fun findById(id: UUID): UserActivityState? =
-        dsl.selectFrom(USER_ACTIVITY_STATE)
-            .where(USER_ACTIVITY_STATE.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
-
     fun findByUserIdOrderByCreatedAtDesc(userId: String): List<UserActivityState> {
         return dsl.selectFrom(USER_ACTIVITY_STATE)
             .where(USER_ACTIVITY_STATE.USER_ID.eq(userId))
@@ -44,14 +37,8 @@ class UserActivityStateDao(
             .map { it.toDomain() }
     }
 
-    fun saveAll(states: List<UserActivityState>) = states.forEach { save(it) }
-
     fun findAll(): List<UserActivityState> =
         dsl.selectFrom(USER_ACTIVITY_STATE).fetch().map { it.toDomain() }
-
-    fun count(): Int = dsl.fetchCount(USER_ACTIVITY_STATE)
-
-    fun deleteAll() = dsl.deleteFrom(USER_ACTIVITY_STATE).execute()
 
     private fun toDb(instant: Instant): LocalDateTime =
         LocalDateTime.ofInstant(instant, ZoneOffset.UTC)

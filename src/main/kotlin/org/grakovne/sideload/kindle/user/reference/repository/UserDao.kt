@@ -74,9 +74,6 @@ class UserDao(
 
     fun saveAll(users: List<User>) = users.forEach { save(it) }
 
-    fun findAll(): List<User> =
-        dsl.selectFrom(USER).fetch().map { it.toDomain() }
-
     fun count(): Int = dsl.fetchCount(USER)
 
     fun deleteAll() = dsl.deleteFrom(USER).execute()
