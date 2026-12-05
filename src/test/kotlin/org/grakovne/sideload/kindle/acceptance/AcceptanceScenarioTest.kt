@@ -70,11 +70,12 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.pengrad.telegrambot.model.File as TgFile
 
 /**
- * Acceptance scenarios AC-1 … AC-6 from TEST_PLAN.md.
+ * Acceptance scenarios AC-1 … AC-7 from TEST_PLAN.md.
  *
  * The full Spring context runs against the embedded PostgreSQL database (Flyway migrations) with the real
  * event bus, services, repositories and localisation. Everything "outside" the application is
@@ -195,12 +196,24 @@ class AcceptanceScenarioTest {
         taskService.submitTask(userService.fetchUser(userId), "https://example.com/ac1-book.fb2", "ac1-book.fb2")
         convertSourceFilePeriodicService.convertSourceFiles()
 
-        assertEquals(ConvertationTaskStatus.SUCCESS, taskOf(userId).status)
-        assertEquals(ShelfItemStatus.ACTIVE, shelfItemRepository.findByEnvironmentId("ac1-env")?.status)
-        assertTrue(sentFiles().any { it == output }, "the converted file must be sent to the user")
+        val task = taskOf(userId)
+        assertEquals(ConvertationTaskStatus.SUCCESS, task.status)
+        assertNull(task.failReason, "a successful task must not carry a fail reason")
+
+        // the shelf item lands on the user's own shelf, not on any other one
+        val shelf = shelfService.fetchOrCreateShelf(userId)
+        val shelfItem = shelfItemRepository.findByEnvironmentId("ac1-env")
+        assertEquals(ShelfItemStatus.ACTIVE, shelfItem?.status)
+        assertEquals(shelf.id, shelfItem?.shelfId, "the converted book must land on the user's shelf")
+
+        // exactly the converted file is delivered to the user
+        assertEquals(listOf(output), sentFiles(), "the converted file must be sent to the user")
+
+        // the success message carries the user's shelf link so the book can be downloaded from the Kindle
+        val shelfLink = shelfService.fetchShelfLink(userId)
         assertTrue(
-            replyTexts().any { it.contains("Conversion was successful") },
-            "the user must receive the success message, got: ${replyTexts()}"
+            replyTexts().any { it.contains("Conversion was successful") && it.contains(shelfLink) },
+            "the user must receive the success message with the shelf link, got: ${replyTexts()}"
         )
     }
 
@@ -366,21 +379,20 @@ class AcceptanceScenarioTest {
     // AC-7 — Daily metrics endpoint.
     @Test
     fun `AC-7 the daily metrics endpoint is protected by the admin bearer token and reports the day activity`() {
-        // the scenarios share the in-memory database, so clear the whole history before counting the day
-        convertationTaskRepository.deleteAll()
-        userMessageReportRepository.deleteAll()
-        userRepository.deleteAll()
-        transferEmailTaskRepository.deleteAll()
-
         assertEquals(HttpStatus.UNAUTHORIZED, metricsEndpoint.dailyMetrics(metricsRequest(null)).statusCode)
         assertEquals(HttpStatus.UNAUTHORIZED, metricsEndpoint.dailyMetrics(metricsRequest("Bearer wrong-token")).statusCode)
+        // the header must match the exact "Bearer <token>" form, a bare token is not accepted
+        assertEquals(HttpStatus.UNAUTHORIZED, metricsEndpoint.dailyMetrics(metricsRequest("test-admin-token")).statusCode)
 
         val userId = "900007"
         prepareUserAndShelf(userId)
 
+        // seed the day's history. The endpoint aggregates the current UTC calendar day, so every row is
+        // stamped at a fixed hour of *today* — seeding relative to Instant.now() would fall into the
+        // previous day whenever the suite runs shortly after UTC midnight.
         // one email delivered, one failed with a reason
-        val emailOne = transferEmailTask(TransferEmailTaskStatus.SUCCESS, null)
-        val emailTwo = transferEmailTask(TransferEmailTaskStatus.FAILED, "smtp down")
+        val emailOne = transferEmailTask(userId, TransferEmailTaskStatus.SUCCESS, null, hour = 9)
+        val emailTwo = transferEmailTask(userId, TransferEmailTaskStatus.FAILED, "smtp down", hour = 10)
         transferEmailTaskRepository.saveAll(listOf(emailOne, emailTwo))
 
         // three raw messages from this user plus one from another user
@@ -391,8 +403,8 @@ class AcceptanceScenarioTest {
         userMessageReportRepository.saveAll(listOf(msgOne, msgTwo, msgThree, msgFour))
 
         // the conversion pipeline submitted and completed two tasks today: one success, one failure
-        backdatedConvertationTask(ConvertationTaskStatus.SUCCESS, "ac7-ok.fb2", Duration.ofMinutes(45))
-        backdatedConvertationTask(ConvertationTaskStatus.FAILED, "ac7-fail.fb2", Duration.ofMinutes(30))
+        todayConvertationTask(userId, ConvertationTaskStatus.SUCCESS, "ac7-ok.fb2", hour = 11)
+        todayConvertationTask(userId, ConvertationTaskStatus.FAILED, "ac7-fail.fb2", hour = 12)
 
         val response = metricsEndpoint.dailyMetrics(metricsRequest("Bearer test-admin-token"))
 
@@ -427,26 +439,26 @@ class AcceptanceScenarioTest {
         return request
     }
 
-    private fun backdatedConvertationTask(status: ConvertationTaskStatus, fileName: String, ago: Duration) =
+    private fun todayConvertationTask(userId: String, status: ConvertationTaskStatus, fileName: String, hour: Int) =
         convertationTaskRepository.save(
             ConvertationTask(
                 id = UUID.randomUUID(),
-                userId = "900007",
+                userId = userId,
                 sourceFileUrl = "https://example.com/$fileName",
-                createdAt = Instant.now().minus(ago),
+                createdAt = todayAt(hour),
                 failReason = if (status == ConvertationTaskStatus.FAILED) "converter exploded" else null,
                 status = status,
                 fileName = fileName
             )
         )
 
-    private fun transferEmailTask(status: TransferEmailTaskStatus, failReason: String?) =
+    private fun transferEmailTask(userId: String, status: TransferEmailTaskStatus, failReason: String?, hour: Int) =
         transferEmailTaskRepository.save(
             TransferEmailTask(
                 id = UUID.randomUUID(),
-                userId = "900007",
+                userId = userId,
                 environmentId = "ac7-env",
-                createdAt = Instant.now().minus(Duration.ofMinutes(45)),
+                createdAt = todayAt(hour),
                 failReason = failReason,
                 status = status
             )
@@ -457,10 +469,15 @@ class AcceptanceScenarioTest {
             UserMessageReport(
                 id = UUID.randomUUID(),
                 userId = userId,
-                createdAt = Instant.now().minus(Duration.ofMinutes(20)),
+                createdAt = todayAt(8),
                 text = "text"
             )
         )
+
+    // a fixed instant of the current UTC day: always inside the endpoint's day window,
+    // no matter when the suite happens to run
+    private fun todayAt(hour: Int): Instant =
+        LocalDate.now(ZoneOffset.UTC).atTime(hour, 0).toInstant(ZoneOffset.UTC)
 
     private fun replyTexts(): List<String> = replies.mapNotNull { it.text }
 
