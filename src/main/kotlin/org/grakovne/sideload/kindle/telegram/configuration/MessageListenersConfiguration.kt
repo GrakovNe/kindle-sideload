@@ -57,7 +57,11 @@ class MessageListenersConfiguration(
             }
     }
 
-    private suspend fun onMessage(update: Update) = try {
+    // Kotlin 2.5 prohibits `return` in expression-body functions without an explicit
+    // return type. `Any` is the common supertype of all branches (the MessageReference
+    // from the try block, Unit from catch, the early Either.Right return) — the same
+    // type the compiler inferred implicitly before 2.5.
+    private suspend fun onMessage(update: Update): Any = try {
         update.callbackQuery()?.id()?.let { responseSender.answerCallbackQuery(it) }
 
         if (configurationProperties.deduplicateMessages) {
