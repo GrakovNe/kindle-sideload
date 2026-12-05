@@ -153,6 +153,57 @@ class UserNotificationServiceTest {
         verify(metrics, never()).countOutcome(any(), any())
     }
 
+    @Test
+    fun `marks a notification undeliverable and counts it`() {
+        val notification = notification()
+
+        whenever(notificationDao.markUndeliverable(notification.id)).thenReturn(true)
+        sut.markUndeliverable(notification)
+
+        verify(metrics).countOutcome(NotificationKind.SENDER_ADDRESS_CHANGED, NotificationStatus.UNDELIVERABLE)
+    }
+
+    @Test
+    fun `does not count an undeliverable mark that lost the race`() {
+        val notification = notification()
+
+        whenever(notificationDao.markUndeliverable(notification.id)).thenReturn(false)
+        sut.markUndeliverable(notification)
+
+        verify(metrics, never()).countOutcome(any(), any())
+    }
+
+    @Test
+    fun `marks a notification failed and counts it`() {
+        val notification = notification()
+
+        whenever(notificationDao.markFailed(notification.id)).thenReturn(true)
+        sut.markFailed(notification)
+
+        verify(metrics).countOutcome(NotificationKind.SENDER_ADDRESS_CHANGED, NotificationStatus.FAILED)
+    }
+
+    @Test
+    fun `does not count a failed mark that lost the race`() {
+        val notification = notification()
+
+        whenever(notificationDao.markFailed(notification.id)).thenReturn(false)
+        sut.markFailed(notification)
+
+        verify(metrics, never()).countOutcome(any(), any())
+    }
+
+    @Test
+    fun `reschedules a retry without touching the outcome metrics`() {
+        val notification = notification()
+        val nextAttempt = now.plusSeconds(300)
+
+        sut.scheduleRetry(notification, attempts = 2, nextAttemptAt = nextAttempt)
+
+        verify(notificationDao).scheduleRetry(notification.id, 2, nextAttempt)
+        verify(metrics, never()).countOutcome(any(), any())
+    }
+
     private fun notification() = UserNotification(
         id = UUID.randomUUID(),
         dedupKey = "sender_address_changed:1:user-1",

@@ -118,6 +118,22 @@ class GithubConverterBinaryFetchServiceTest {
         assertEquals(Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY_NO_CONTENT), result)
     }
 
+    @Test
+    fun `reports an unable to store error when the download yields no file`() {
+        stubReleases(
+            release(
+                Instant.parse("2026-08-01T00:00:00Z"),
+                listOf(Asset("https://github.com/release/darwin-arm64.zip"))
+            )
+        )
+        whenever(restTemplate.execute(any<String>(), any<HttpMethod>(), isNull(), any<ResponseExtractor<*>>()))
+            .thenReturn(null)
+
+        val result = sut.fetchForPlatform("darwin-arm64")
+
+        assertEquals(Either.Left(BinaryError.UNABLE_TO_STORE_BINARY), result)
+    }
+
     private fun stubReleases(release: GitHubRelease) {
         whenever(restTemplate.getForEntity(any<String>(), eq(GitHubRelease::class.java)))
             .thenReturn(ResponseEntity.ok(release))

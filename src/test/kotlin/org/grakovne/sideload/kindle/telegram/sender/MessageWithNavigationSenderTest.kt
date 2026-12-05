@@ -168,6 +168,18 @@ class MessageWithNavigationSenderTest {
     }
 
     @Test
+    fun `reports a retryable failure when a notification cannot be prepared`() {
+        val message = object : Message {}
+        whenever(messageLocalizationService.localize(eq(message), eq("ru")))
+            .thenReturn(Either.Left(LocalizationError.TEMPLATE_NOT_FOUND))
+
+        val result = sut.sendNotification("chat-1", user(language = "ru"), message, emptyList())
+
+        assertEquals(Either.Left(SendFailure.Retryable), result)
+        verify(responseSender, never()).sendWithOutcome(any<SendMessage>())
+    }
+
+    @Test
     fun `edits the pressed message when interactive editing is enabled`() {
         configurationProperties.interactiveMessageEditing = true
         val message = givenMessage("Новый текст")

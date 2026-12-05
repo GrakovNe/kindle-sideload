@@ -160,6 +160,18 @@ class SenderAddressAnnouncementServiceTest {
         assertEquals(1, outcome.generation)
     }
 
+    @Test
+    fun `force announce reports not started when the announcement row cannot be claimed`() {
+        whenever(announcementDao.find()).thenReturn(announcement(address = "new@test.local", generation = 7))
+        whenever(announcementDao.bumpGeneration("new@test.local", 8, now)).thenReturn(false)
+
+        val outcome = sut.forceAnnounce()
+
+        assertFalse(outcome.started)
+        assertEquals(8, outcome.generation)
+        verify(notificationService, never()).enqueueCampaign(any(), any(), any(), any(), any(), any())
+    }
+
     private fun announcement(address: String, generation: Int) = SenderAddressAnnouncement(
         id = SenderAddressAnnouncement.SINGLETON_ID,
         address = address,
