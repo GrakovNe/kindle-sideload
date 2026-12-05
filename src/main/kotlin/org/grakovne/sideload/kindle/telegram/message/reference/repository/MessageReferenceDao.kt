@@ -29,14 +29,7 @@ class MessageReferenceDao(
             .fetchOne()
             ?.let { it.toDomain() }
 
-    fun saveAll(references: List<MessageReference>) = references.forEach { save(it) }
-
-    fun findAll(): List<MessageReference> =
-        dsl.selectFrom(MESSAGE_REFERENCE).fetch().map { it.toDomain() }
-
     fun count(): Int = dsl.fetchCount(MESSAGE_REFERENCE)
-
-    fun deleteAll() = dsl.deleteFrom(MESSAGE_REFERENCE).execute()
 
     private fun MessageReferenceRecord.toDomain(): MessageReference =
         MessageReference(

@@ -70,7 +70,7 @@ class ConvertationFinishedShelfEventHandlerTest {
     }
 
     @Test
-    fun `reports the attach error when the environment id is missing`() = runBlocking {
+    fun `reports the attach error when the environment id is missing`() = runBlocking<Unit> {
         val result = sut.handleEvent(
             event(ConvertationFinishedStatus.SUCCESS, environmentId = null)
         )
@@ -81,7 +81,7 @@ class ConvertationFinishedShelfEventHandlerTest {
     }
 
     @Test
-    fun `skips the event when the conversion did not succeed`() = runBlocking {
+    fun `skips the event when the conversion did not succeed`() = runBlocking<Unit> {
         val result = sut.handleEvent(
             event(ConvertationFinishedStatus.FAILED, environmentId = "env-1")
         )

@@ -6,7 +6,6 @@ import org.grakovne.sideload.kindle.user.common.OutputFormat
 import org.grakovne.sideload.kindle.user.preferences.domain.UserPreferences
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
-import java.util.UUID
 
 @Repository
 class UserPreferencesDao(
@@ -31,22 +30,11 @@ class UserPreferencesDao(
         return preferences
     }
 
-    fun findById(id: UUID): UserPreferences? =
-        dsl.selectFrom(USER_PREFERENCES)
-            .where(USER_PREFERENCES.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
-
     fun findByUserId(userId: String): UserPreferences? =
         dsl.selectFrom(USER_PREFERENCES)
             .where(USER_PREFERENCES.USER_ID.eq(userId))
             .fetchOne()
             ?.let { it.toDomain() }
-
-    fun saveAll(preferences: List<UserPreferences>) = preferences.forEach { save(it) }
-
-    fun findAll(): List<UserPreferences> =
-        dsl.selectFrom(USER_PREFERENCES).fetch().map { it.toDomain() }
 
     /**
      * Everyone who configured a Send-to-Kindle address. Distinct because user_id has no unique

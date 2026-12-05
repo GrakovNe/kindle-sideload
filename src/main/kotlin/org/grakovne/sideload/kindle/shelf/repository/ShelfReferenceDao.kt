@@ -5,25 +5,11 @@ import org.grakovne.sideload.kindle.generated.tables.records.ShelfReferenceRecor
 import org.grakovne.sideload.kindle.shelf.domain.ShelfReference
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
-import java.util.UUID
 
 @Repository
 class ShelfReferenceDao(
     private val dsl: DSLContext
 ) {
-
-    fun save(reference: ShelfReference): ShelfReference {
-        dsl.insertInto(SHELF_REFERENCE)
-            .set(SHELF_REFERENCE.ID, reference.id)
-            .set(SHELF_REFERENCE.SHORT_ID, reference.shortId)
-            .set(SHELF_REFERENCE.USER_ID, reference.userId)
-            .onConflict(SHELF_REFERENCE.ID)
-            .doUpdate()
-            .set(SHELF_REFERENCE.SHORT_ID, reference.shortId)
-            .set(SHELF_REFERENCE.USER_ID, reference.userId)
-            .execute()
-        return reference
-    }
 
     /**
      * Claims a shelf for a user without overwriting anything. Both `user_id` and `short_id` are
@@ -45,12 +31,6 @@ class ShelfReferenceDao(
         return findByUserId(reference.userId)
     }
 
-    fun findById(id: UUID): ShelfReference? =
-        dsl.selectFrom(SHELF_REFERENCE)
-            .where(SHELF_REFERENCE.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
-
     fun findByUserId(userId: String): ShelfReference? =
         dsl.selectFrom(SHELF_REFERENCE)
             .where(SHELF_REFERENCE.USER_ID.eq(userId))
@@ -63,14 +43,7 @@ class ShelfReferenceDao(
             .fetchOne()
             ?.let { it.toDomain() }
 
-    fun saveAll(references: List<ShelfReference>) = references.forEach { save(it) }
-
-    fun findAll(): List<ShelfReference> =
-        dsl.selectFrom(SHELF_REFERENCE).fetch().map { it.toDomain() }
-
     fun count(): Int = dsl.fetchCount(SHELF_REFERENCE)
-
-    fun deleteAll() = dsl.deleteFrom(SHELF_REFERENCE).execute()
 
     private fun ShelfReferenceRecord.toDomain(): ShelfReference =
         ShelfReference(

@@ -52,6 +52,16 @@ class UserNotificationPeriodicServiceTest {
     }
 
     @Test
+    fun `sends nothing when no notification is due`() {
+        notificationProperties.enabled = true
+        whenever(notificationService.fetchDue(any(), any())).thenReturn(emptyList())
+
+        sut.sendDueNotifications()
+
+        verify(notificationSender, never()).send(any())
+    }
+
+    @Test
     fun `fetches at most max-per-tick notifications due right now`() {
         notificationProperties.enabled = true
         notificationProperties.maxPerTick = 2

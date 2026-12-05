@@ -70,6 +70,17 @@ class BookConversionRequestHandlerTest {
     }
 
     @Test
+    fun `reports success without touching anything when the pressed event carries no document`() {
+        whenever(update.message()).thenReturn(null)
+
+        val result = runBlocking { handler.processEvent(event) }
+
+        assertEquals(Either.Right(Unit), result)
+        verify(convertationTaskService, never()).submitTask(any(), any(), any())
+        verify(bot, never()).execute(any<GetFile>())
+    }
+
+    @Test
     fun `submits the task with the resolved file url and reports success when the file fits the size limit`() {
         val document = documentWithSize(50)
         val response = getFileResponse("remote-path.txt")

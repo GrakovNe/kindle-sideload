@@ -2,6 +2,8 @@ package org.grakovne.sideload.kindle.user.configuration
 
 import arrow.core.Either
 import org.grakovne.sideload.kindle.assets.configuration.default.DefaultConfigurationAssetService
+import org.grakovne.sideload.kindle.user.configuration.domain.ConfigurationNotFoundError
+import org.grakovne.sideload.kindle.user.configuration.domain.UnableUpdateConfigurationError
 import org.grakovne.sideload.kindle.user.configuration.domain.ValidationError
 import org.grakovne.sideload.kindle.user.configuration.validation.ConfigurationValidationError
 import org.grakovne.sideload.kindle.user.configuration.validation.ConfigurationValidationRules
@@ -11,6 +13,8 @@ import org.grakovne.sideload.kindle.user.reference.domain.User
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -97,6 +101,47 @@ class UserConverterConfigurationServiceTest {
         val result = sut.removeConverterConfiguration("unknown-user")
 
         assertEquals(Either.Right(Unit), result)
+    }
+
+    @Test
+    fun `reports a not-found error when neither the user nor the default configuration exists`() {
+        val noDefaultAssets: DefaultConfigurationAssetService = mock()
+        whenever(noDefaultAssets.fetchDefaultConfiguration()).thenReturn(null)
+        val service = UserConverterConfigurationService(properties, validationService, noDefaultAssets)
+
+        val result = service.fetchConverterConfiguration("user-without-config")
+
+        assertEquals(Either.Left(ConfigurationNotFoundError), result)
+    }
+
+    @Test
+    fun `reports an error when the user configuration asset cannot be removed`() {
+        val asset = File(properties.path, "user-1/${properties.fileName}").apply {
+            parentFile.mkdirs()
+            writeText("configuration")
+        }
+        // a read-only folder makes deleteRecursively fail: the file inside cannot be unlinked
+        val userFolder = asset.parentFile!!
+        userFolder.setWritable(false)
+        try {
+            val result = sut.removeConverterConfiguration("user-1")
+
+            assertEquals(Either.Left(UnableUpdateConfigurationError), result)
+        } finally {
+            userFolder.setWritable(true)
+        }
+    }
+
+    @Test
+    fun `reports an error when the user configuration asset cannot be written`() {
+        val user = user("user-1")
+        val configuration = File(tempDir, "new-configuration.zip").apply { writeText("new configuration") }
+        // the asset path occupied by a directory: copying over it fails with an IOException
+        File(properties.path, "user-1/${properties.fileName}").mkdirs()
+
+        val result = sut.updateConverterConfiguration(user, configuration)
+
+        assertEquals(Either.Left(UnableUpdateConfigurationError), result)
     }
 
     private fun user(id: String) = User(

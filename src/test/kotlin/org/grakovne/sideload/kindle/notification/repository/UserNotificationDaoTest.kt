@@ -110,6 +110,19 @@ class UserNotificationDaoTest : TestDatabase() {
     }
 
     @Test
+    fun `marks a notification failed and refuses to mark it twice`() {
+        val notification = notification()
+        notificationDao.saveIfAbsent(notification)
+
+        assertTrue(notificationDao.markFailed(notification.id))
+
+        val stored = notificationDao.findAll().single()
+        assertEquals(NotificationStatus.FAILED, stored.status)
+        assertNull(stored.nextAttemptAt)
+        assertFalse(notificationDao.markFailed(notification.id))
+    }
+
+    @Test
     fun `reschedules a retry keeping it pending`() {
         val notification = notification()
         notificationDao.saveIfAbsent(notification)

@@ -9,7 +9,6 @@ import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.UUID
 
 @Repository
 class ConvertationTaskDao(
@@ -36,12 +35,6 @@ class ConvertationTaskDao(
             .execute()
         return task
     }
-
-    fun findById(id: UUID): ConvertationTask? =
-        dsl.selectFrom(CONVERTATION_TASK)
-            .where(CONVERTATION_TASK.ID.eq(id))
-            .fetchOne()
-            ?.let { it.toDomain() }
 
     fun findByCreatedAtGreaterThanAndCreatedAtLessThan(
         from: Instant,
@@ -82,8 +75,6 @@ class ConvertationTaskDao(
 
     fun findAll(): List<ConvertationTask> =
         dsl.selectFrom(CONVERTATION_TASK).fetch().map { it.toDomain() }
-
-    fun count(): Int = dsl.fetchCount(CONVERTATION_TASK)
 
     fun deleteAll() = dsl.deleteFrom(CONVERTATION_TASK).execute()
 

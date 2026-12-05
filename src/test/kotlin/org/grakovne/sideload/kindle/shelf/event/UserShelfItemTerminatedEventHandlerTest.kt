@@ -54,7 +54,7 @@ class UserShelfItemTerminatedEventHandlerTest {
     }
 
     @Test
-    fun `skips the event when the environment id is missing`() = runBlocking {
+    fun `skips the event when the environment id is missing`() = runBlocking<Unit> {
         val result = sut.handleEvent(UserEnvironmentUnnecessaryEvent(environmentId = null))
 
         assertEquals(Either.Right(EventProcessingResult.SKIPPED), result)

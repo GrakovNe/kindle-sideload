@@ -24,7 +24,6 @@ import org.grakovne.sideload.kindle.telegram.domain.error.LocalizationError
 import org.grakovne.sideload.kindle.telegram.fetchUserId
 import org.grakovne.sideload.kindle.telegram.localization.MessageLocalizationService
 import org.grakovne.sideload.kindle.telegram.localization.NavigationLocalizationService
-import org.grakovne.sideload.kindle.telegram.localization.template.MessageType
 import org.grakovne.sideload.kindle.user.reference.domain.User
 import org.springframework.stereotype.Service
 
@@ -147,11 +146,10 @@ class MessageWithNavigationSender(
         chatId: String,
         message: PreparedMessage,
         navigation: List<List<Pair<Button, PreparedButton>>>,
-        type: MessageType = MessageType.HTML,
     ): SendMessage {
         return SendMessage(chatId, message.text)
             .replyMarkup(navigation.toReplyKeyboard())
-            .setParseMode(type)
+            .parseMode(ParseMode.HTML)
             .linkPreviewOptions(LinkPreviewOptions().isDisabled(message.enablePreview.not()))
             .entities()
     }
@@ -161,11 +159,10 @@ class MessageWithNavigationSender(
         messageId: Int,
         message: PreparedMessage,
         navigation: List<List<Pair<Button, PreparedButton>>>,
-        type: MessageType = MessageType.HTML,
     ): EditMessageText {
         return EditMessageText(chatId, messageId, message.text)
             .replyMarkup(navigation.toInlineKeyboard())
-            .setParseMode(type)
+            .parseMode(ParseMode.HTML)
             .linkPreviewOptions(LinkPreviewOptions().isDisabled(message.enablePreview.not()))
     }
 
@@ -199,15 +196,5 @@ class MessageWithNavigationSender(
     companion object {
 
         private val logger = KotlinLogging.logger { }
-
-        private fun SendMessage.setParseMode(type: MessageType): SendMessage = when (type) {
-            MessageType.PLAIN -> this
-            MessageType.HTML -> this.parseMode(ParseMode.HTML)
-        }
-
-        private fun EditMessageText.setParseMode(type: MessageType): EditMessageText = when (type) {
-            MessageType.PLAIN -> this
-            MessageType.HTML -> this.parseMode(ParseMode.HTML)
-        }
     }
 }

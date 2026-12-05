@@ -126,6 +126,23 @@ class UserEnvironmentServiceTest {
         assertTrue(!File(sut.provideTemporaryEnvironmentsFolder(), "missing-env").exists())
     }
 
+    @Test
+    fun `reports an unable to terminate error when the environment folder cannot be removed`() {
+        val environment = File(sut.provideTemporaryEnvironmentsFolder(), "env-1").apply {
+            mkdirs()
+            File(this, "book.epub").writeText("epub")
+        }
+        // a read-only folder makes deleteRecursively fail: the file inside cannot be unlinked
+        environment.setWritable(false)
+        try {
+            val result = sut.terminateEnvironment("env-1")
+
+            assertEquals(Either.Left(UnableTerminateError), result)
+        } finally {
+            environment.setWritable(true)
+        }
+    }
+
     private fun configurationZip(): File {
         val file = File(tempDir, "configuration.zip")
         ZipOutputStream(FileOutputStream(file)).use { zip ->

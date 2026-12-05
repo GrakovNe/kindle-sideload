@@ -36,4 +36,29 @@ class UserDaoTest : TestDatabase() {
         assertEquals("ru", fetched.language)
         assertEquals(Type.SUPER_USER, fetched.type)
     }
+
+    @Test
+    fun `touches the last activity of the given users only`() {
+        val before = Instant.parse("2026-01-01T00:00:00Z")
+        userRepository.save(User("user-1", "en", Type.FREE_USER, before))
+        userRepository.save(User("user-2", "en", Type.FREE_USER, before))
+
+        val touched = Instant.parse("2026-02-01T00:00:00Z")
+        val updated = userRepository.touchLastActivity(listOf("user-1"), touched)
+
+        assertEquals(1, updated)
+        assertEquals(touched, userRepository.findById("user-1")!!.lastActivityTimestamp)
+        assertEquals(before, userRepository.findById("user-2")!!.lastActivityTimestamp)
+    }
+
+    @Test
+    fun `does nothing when touching an empty set of users`() {
+        val before = Instant.parse("2026-01-01T00:00:00Z")
+        userRepository.save(User("user-1", "en", Type.FREE_USER, before))
+
+        val updated = userRepository.touchLastActivity(emptyList(), Instant.parse("2026-02-01T00:00:00Z"))
+
+        assertEquals(0, updated)
+        assertEquals(before, userRepository.findById("user-1")!!.lastActivityTimestamp)
+    }
 }

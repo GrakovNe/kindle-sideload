@@ -23,7 +23,7 @@ class UserEnvironmentUnnecessaryHandlerTest {
     }
 
     @Test
-    fun `terminates the environment reported by the event`() = runBlocking {
+    fun `terminates the environment reported by the event`() = runBlocking<Unit> {
         whenever(environmentService.terminateEnvironment("env-1")).thenReturn(Either.Right(Unit))
 
         val result = sut.handleEvent(UserEnvironmentUnnecessaryEvent(environmentId = "env-1"))
@@ -33,7 +33,7 @@ class UserEnvironmentUnnecessaryHandlerTest {
     }
 
     @Test
-    fun `skips the processing when the environment id is missing`() = runBlocking {
+    fun `skips the processing when the environment id is missing`() = runBlocking<Unit> {
         val result = sut.handleEvent(UserEnvironmentUnnecessaryEvent(environmentId = null))
 
         assertEquals(Either.Right(EventProcessingResult.SKIPPED), result)
