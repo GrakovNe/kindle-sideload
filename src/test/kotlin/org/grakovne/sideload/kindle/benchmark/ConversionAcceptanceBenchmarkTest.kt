@@ -49,10 +49,17 @@ import java.util.concurrent.TimeUnit
  * ./gradlew test --tests "*ConversionAcceptanceBenchmarkTest" -Dbenchmark.enabled=true -Dbenchmark.arm=new
  * ```
  *
+ * Prerequisites (the benchmark does not fetch anything itself — the binary auto-updater is
+ * parked by NoOpScheduling):
+ * - the fbc binary must already be at `<benchmark.runtimeDir>/fb2_converter/fbc` (copy it from
+ *   a machine where the app downloaded it, or run the app once);
+ * - the sample books must be in `<benchmark.books.dir>` (test-book.fb2, big-text.fb2,
+ *   album.fb2, dirty.fb2).
+ *
  * The results land in `build/benchmark-results-<arm>.txt`. Everything the benchmark creates
- * (the converter binary, the temporary environments, the user configurations) stays outside the
- * repository under the `benchmark.runtimeDir` system property (default /tmp/opencode/bench-runtime);
- * the sample books come from `benchmark.books.dir` (default /tmp/opencode/fb2cng-research/bench).
+ * (the temporary environments, the user configurations) stays outside the repository under the
+ * `benchmark.runtimeDir` system property (default /tmp/opencode/bench-runtime); the sample
+ * books come from `benchmark.books.dir` (default /tmp/opencode/fb2cng-research/bench).
  *
  * The critical path endpoint is the last captured bot request for the conversion (the converted
  * file plus the report message); the task status flip is recorded alongside as a cross-check.
@@ -251,7 +258,9 @@ class ConversionAcceptanceBenchmarkTest {
             "https://example.com/benchmark/${sample.key}.fb2",
             fileName
         )
-        return convertationTaskRepository.findAll().last { it.fileName == fileName }
+        // the user is unique per run, so this pins down exactly the task just submitted
+        // without relying on any ordering of findAll()
+        return convertationTaskRepository.findAll().first { it.userId == userId && it.fileName == fileName }
     }
 
     private fun ConvertationTask.statusOf() =

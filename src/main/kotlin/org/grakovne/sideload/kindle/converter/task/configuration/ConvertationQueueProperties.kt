@@ -16,6 +16,11 @@ class ConvertationQueueProperties {
      * throughput stops growing and only the per-user latency and the memory footprint do.
      * Defaults to the number of available processors; lower it towards the physical core count
      * when per-user latency matters more than throughput.
+     *
+     * Note for machines with many logical cores: the default allows one fbc process per logical
+     * processor, i.e. 32 cores would mean up to 32 processes (~5-7 GB of RSS at peak). Set
+     * converter.queue.max-concurrent-conversions explicitly there — the measurements suggest
+     * 4-8 regardless of the core count.
      */
     var maxConcurrentConversions: Int = Runtime.getRuntime().availableProcessors()
 }

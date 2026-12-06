@@ -4,6 +4,7 @@ import arrow.core.Either
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -22,6 +23,7 @@ import org.grakovne.sideload.kindle.converter.task.service.ConvertationTaskServi
 import org.grakovne.sideload.kindle.events.core.EventSender
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedEvent
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedStatus
+import org.springframework.beans.factory.DisposableBean
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -35,7 +37,7 @@ class ConvertSourceFilePeriodicService(
     private val taskService: ConvertationTaskService,
     private val eventSender: EventSender,
     queueProperties: ConvertationQueueProperties
-) {
+) : DisposableBean {
 
     init {
         require(queueProperties.maxConcurrentConversions > 0) {
@@ -51,7 +53,9 @@ class ConvertSourceFilePeriodicService(
 
     // fbc is single-threaded and needs 150-230 MB of RSS; past a handful of concurrent
     // conversions the machine only gets slower, so tasks beyond the cap wait here instead of
-    // piling up processes.
+    // piling up processes. The permit covers the download and the conversion, but not the
+    // notification or the status update, so a configured cap of N really does mean at most
+    // N conversions in flight at any moment.
     private val concurrencyLimiter = Semaphore(queueProperties.maxConcurrentConversions)
 
     // Tasks being processed right now. A task keeps its ACTIVE status until the conversion
@@ -72,11 +76,12 @@ class ConvertSourceFilePeriodicService(
     private fun dispatch(task: ConvertationTask) {
         scope.launch {
             try {
-                concurrencyLimiter.withPermit {
-                    val result = processTask(task)
-                    notifyUser(task, result)
-                    updateStatus(task, result)
-                }
+                // only the download+conversion holds the permit: the Telegram delivery
+                // (notifyUser, a multi-MB upload) and the status update are not fbc work and
+                // must not consume a concurrency slot
+                val result = concurrencyLimiter.withPermit { processTask(task) }
+                notifyUser(task, result)
+                updateStatus(task, result)
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -137,5 +142,12 @@ class ConvertSourceFilePeriodicService(
 
     companion object {
         private val logger = KotlinLogging.logger { }
+    }
+
+    // On shutdown the in-flight conversions are cancelled (their tasks keep the ACTIVE status
+    // and are picked up again after the restart); this only stops coroutines from touching
+    // beans that Spring is already destroying.
+    override fun destroy() {
+        scope.cancel()
     }
 }
