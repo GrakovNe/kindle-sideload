@@ -279,12 +279,19 @@ class ConversionAcceptanceBenchmarkTest {
     }
 
     private fun awaitConversionStarted() {
-        // the conversion is in flight once the fbc process of this environment is running
+        // the conversion is in flight once the fbc process of this environment is running;
+        // match the absolute path of the benchmark's own binary (not a bare "fbc" substring)
+        // and tolerate processes whose command line we are not allowed to read
+        val binaryPath = File(
+            System.getProperty("benchmark.runtimeDir") ?: "/tmp/opencode/bench-runtime",
+            "fb2_converter/fbc"
+        ).absolutePath
         val deadline = System.currentTimeMillis() + TASK_TIMEOUT_SECONDS * 1000
         while (System.currentTimeMillis() < deadline) {
             val running = ProcessHandle.allProcesses().use { stream ->
                 stream.anyMatch { handle ->
-                    handle.info().commandLine().orElse("").contains("fbc")
+                    runCatching { handle.info().commandLine().orElse("").contains(binaryPath) }
+                        .getOrDefault(false)
                 }
             }
             if (running) {

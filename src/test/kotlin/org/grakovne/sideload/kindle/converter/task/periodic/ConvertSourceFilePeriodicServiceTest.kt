@@ -18,6 +18,7 @@ import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedStatus
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.mockito.Mockito.after
 import org.mockito.Mockito.timeout
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
@@ -30,6 +31,7 @@ import org.mockito.kotlin.whenever
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -145,6 +147,24 @@ class ConvertSourceFilePeriodicServiceTest {
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
         assertEquals(ConvertationTaskStatus.FAILED, tasks.firstValue.status)
+    }
+
+    @Test
+    fun `leaves the task untouched when the download is cancelled`() {
+        whenever(taskService.fetchTasksForProcessing()).thenReturn(listOf(task()))
+        runBlocking {
+            whenever(downloadService.download(any<String>(), any<String>()))
+                .thenThrow(CancellationException("the scope was cancelled"))
+        }
+
+        sut.convertSourceFiles()
+        sut.destroy()
+
+        // a cancellation (e.g. the scope being cancelled on shutdown) must not turn into a
+        // FAILED status or a bogus fatal message: the task keeps its ACTIVE status and is
+        // retried after the restart
+        verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
+        verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
     }
 
     @Test

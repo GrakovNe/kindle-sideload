@@ -14,13 +14,11 @@ class ConvertationQueueProperties {
      * fbc is single-threaded and needs 150-230 MB of RSS per process. Measurements showed the
      * machine saturates at about 4-8 concurrent conversions: beyond that point the total
      * throughput stops growing and only the per-user latency and the memory footprint do.
-     * Defaults to the number of available processors; lower it towards the physical core count
-     * when per-user latency matters more than throughput.
-     *
-     * Note for machines with many logical cores: the default allows one fbc process per logical
-     * processor, i.e. 32 cores would mean up to 32 processes (~5-7 GB of RSS at peak). Set
-     * converter.queue.max-concurrent-conversions explicitly there — the measurements suggest
-     * 4-8 regardless of the core count.
+     * The default is therefore capped at 8 even on machines with more logical processors —
+     * on a many-core host the uncapped default would allow dozens of processes (~5-7 GB of
+     * RSS at peak on 32 cores), which is exactly the memory risk this cap is meant to limit.
+     * Lower it towards the physical core count when per-user latency matters more than
+     * throughput.
      */
-    var maxConcurrentConversions: Int = Runtime.getRuntime().availableProcessors()
+    var maxConcurrentConversions: Int = minOf(Runtime.getRuntime().availableProcessors(), 8)
 }

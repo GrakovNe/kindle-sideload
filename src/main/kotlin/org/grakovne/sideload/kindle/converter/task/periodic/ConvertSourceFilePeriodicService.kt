@@ -87,6 +87,10 @@ class ConvertSourceFilePeriodicService(
             } catch (exception: Exception) {
                 // The task keeps its ACTIVE status and the next poll retries it, like a failed
                 // batch used to be retried as a whole; now only this task is affected.
+                // Known inherited limitation: a task that fails persistently (e.g. the
+                // notification keeps throwing) is retried forever, once per attempt cycle —
+                // an attempt counter with a FAILED terminal state would need a schema change
+                // and is out of scope here.
                 logger.error("Failed to process the convertation task: ${maskTelegramToken(exception)}", exception)
             } finally {
                 inFlight.remove(task.id)
@@ -135,6 +139,11 @@ class ConvertSourceFilePeriodicService(
             .download(task.sourceFileUrl, fileName = task.fileName)
             ?.let { converterService.convertAndCollect(task.userId, it) }
             ?: Either.Left(UnableFetchFile)
+    } catch (ex: CancellationException) {
+        // a cancellation (e.g. the scope being cancelled on shutdown, surfacing inside the
+        // download retries) is not a conversion failure: the task must keep its ACTIVE status
+        // and be retried after the restart, not be marked FAILED with a bogus fatal error
+        throw ex
     } catch (ex: Exception) {
         logger.error("Fatal error occurred while file convert task: ${maskTelegramToken(ex)}")
         Either.Left(FatalError(maskTelegramToken(ex.stackTraceToString())))
