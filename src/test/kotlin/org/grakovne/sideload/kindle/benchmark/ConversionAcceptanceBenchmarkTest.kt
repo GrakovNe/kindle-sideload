@@ -56,6 +56,9 @@ import java.util.concurrent.TimeUnit
  * - the sample books must be in `<benchmark.books.dir>` (test-book.fb2, big-text.fb2,
  *   album.fb2, dirty.fb2).
  *
+ * Both paths can be overridden from the Gradle command line with -Dbenchmark.runtimeDir=... and
+ * -Dbenchmark.books.dir=... (build.gradle.kts forwards them into the test JVM).
+ *
  * The results land in `build/benchmark-results-<arm>.txt`. Everything the benchmark creates
  * (the temporary environments, the user configurations) stays outside the repository under the
  * `benchmark.runtimeDir` system property (default /tmp/opencode/bench-runtime); the sample

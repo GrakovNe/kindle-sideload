@@ -46,9 +46,17 @@ class ConvertSourceFilePeriodicService(
     }
 
     // The scheduled method only fetches and dispatches; the conversions themselves run on this
-    // scope. The old runBlocking batch held the scheduler until every task of the batch finished,
-    // so new tasks were not picked up at all while any conversion was running (a wedged process,
-    // killed only by the 10-minute CliRunner timeout, stalled the whole queue for those minutes).
+    // scope. The old runBlocking batch held the scheduler until every task of the batch
+    // finished, so new tasks were not picked up at all while any conversion was running (a
+    // wedged process, killed only by the 10-minute CliRunner timeout, stalled the whole queue
+    // for those minutes).
+    //
+    // On shutdown the scope is cancelled, which stops coroutines waiting at suspension points
+    // (the semaphore, the download retries) from touching beans Spring is already destroying.
+    // The cancellation is cooperative: a conversion blocked inside the fbc process wait is not
+    // interrupted — it finishes (or hits the CLI timeout) and then the coroutine ends without
+    // notifying anybody; its task keeps the ACTIVE status and is picked up again after the
+    // restart.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // fbc is single-threaded and needs 150-230 MB of RSS; past a handful of concurrent
@@ -153,9 +161,9 @@ class ConvertSourceFilePeriodicService(
         private val logger = KotlinLogging.logger { }
     }
 
-    // On shutdown the in-flight conversions are cancelled (their tasks keep the ACTIVE status
-    // and are picked up again after the restart); this only stops coroutines from touching
-    // beans that Spring is already destroying.
+    // Cancels the scope on shutdown: coroutines waiting at suspension points stop instead of
+    // touching beans Spring is already destroying. Cancellation is cooperative — see the
+    // comment on the scope for what happens to a conversion blocked on the fbc process.
     override fun destroy() {
         scope.cancel()
     }

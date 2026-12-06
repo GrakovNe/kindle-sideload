@@ -158,11 +158,12 @@ class ConvertSourceFilePeriodicServiceTest {
         }
 
         sut.convertSourceFiles()
-        sut.destroy()
 
         // a cancellation (e.g. the scope being cancelled on shutdown) must not turn into a
         // FAILED status or a bogus fatal message: the task keeps its ACTIVE status and is
-        // retried after the restart
+        // retried after the restart. No destroy() here: the mock throws the cancellation
+        // deterministically, while cancelling the scope could prevent the coroutine from
+        // starting at all and make this assertion vacuous.
         verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
         verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
     }
