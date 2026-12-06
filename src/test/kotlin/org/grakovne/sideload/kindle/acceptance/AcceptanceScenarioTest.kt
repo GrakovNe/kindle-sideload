@@ -72,6 +72,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import com.pengrad.telegrambot.model.File as TgFile
 
 /**
@@ -88,8 +89,9 @@ import com.pengrad.telegrambot.model.File as TgFile
  *  - [MailSendingService] — SMTP is never touched.
  *
  * The `@Scheduled` workers are neutralised with a no-op [TaskScheduler] (see [NoOpScheduling]):
- * the scenarios drive the periodic services manually, so nothing runs in the background and the
- * shared database stays deterministic.
+ * the scenarios drive the periodic services manually, so the shared database stays deterministic.
+ * The conversion worker dispatches each conversion to its own background scope and returns at
+ * once, so a scenario waits for the queue to drain with [awaitQueueDrain] before asserting.
  */
 @SpringBootTest(classes = [KindleSideloadApplication::class, NoOpScheduling::class])
 class AcceptanceScenarioTest {
@@ -195,6 +197,7 @@ class AcceptanceScenarioTest {
 
         taskService.submitTask(userService.fetchUser(userId), "https://example.com/ac1-book.fb2", "ac1-book.fb2")
         convertSourceFilePeriodicService.convertSourceFiles()
+        awaitQueueDrain()
 
         val task = taskOf(userId)
         assertEquals(ConvertationTaskStatus.SUCCESS, task.status)
@@ -231,6 +234,7 @@ class AcceptanceScenarioTest {
 
         taskService.submitTask(userService.fetchUser(userId), "https://example.com/ac2-book.epub", "ac2-book.epub")
         convertSourceFilePeriodicService.convertSourceFiles()
+        awaitQueueDrain()
 
         assertEquals(ConvertationTaskStatus.SUCCESS, taskOf(userId).status)
         assertEquals(ShelfItemStatus.ACTIVE, shelfItemRepository.findByEnvironmentId("ac2-env")?.status)
@@ -255,6 +259,7 @@ class AcceptanceScenarioTest {
 
         taskService.submitTask(userService.fetchUser(userId), "https://example.com/ac3-book.fb2", "ac3-book.fb2")
         convertSourceFilePeriodicService.convertSourceFiles()
+        awaitQueueDrain()
 
         // the finished event was handled by the auto-stk handler → a transfer task was enqueued
         assertEquals(TransferEmailTaskStatus.ACTIVE, transferTaskOf(userId).status)
@@ -482,6 +487,23 @@ class AcceptanceScenarioTest {
     private fun replyTexts(): List<String> = replies.mapNotNull { it.text }
 
     private fun sentFiles(): List<File> = documents.mapNotNull { it.contentFile }
+
+    // Conversions are dispatched to the background worker, so a scenario waits for the queue to
+    // drain: when the last ACTIVE task leaves the queue, its status update and every event side
+    // effect (shelf item, user message, automatic STK enqueue) have completed synchronously,
+    // because the worker notifies the user before it updates the task status
+    private fun awaitQueueDrain() {
+        val timeoutMillis = 10_000L
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            if (taskService.fetchTasksForProcessing().isEmpty()) {
+                return
+            }
+            Thread.sleep(20)
+        }
+
+        fail("the conversion queue did not drain within $timeoutMillis ms")
+    }
 
     private fun taskOf(userId: String) = convertationTaskRepository.findAll().first { it.userId == userId }
 

@@ -3,16 +3,19 @@ package org.grakovne.sideload.kindle.converter.task.periodic
 import arrow.core.Either
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import mu.KotlinLogging
 import org.grakovne.sideload.kindle.common.FileDownloadService
 import org.grakovne.sideload.kindle.common.maskTelegramToken
-import org.grakovne.sideload.kindle.common.parallelMap
 import org.grakovne.sideload.kindle.converter.ConversionResult
 import org.grakovne.sideload.kindle.converter.ConvertationError
 import org.grakovne.sideload.kindle.converter.ConverterService
 import org.grakovne.sideload.kindle.converter.FatalError
 import org.grakovne.sideload.kindle.converter.UnableFetchFile
+import org.grakovne.sideload.kindle.converter.task.configuration.ConvertationQueueProperties
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTask
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTaskStatus
 import org.grakovne.sideload.kindle.converter.task.service.ConvertationTaskService
@@ -21,30 +24,68 @@ import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedEvent
 import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedStatus
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 
 @Service
 class ConvertSourceFilePeriodicService(
     private val downloadService: FileDownloadService,
     private val converterService: ConverterService,
     private val taskService: ConvertationTaskService,
-    private val eventSender: EventSender
+    private val eventSender: EventSender,
+    queueProperties: ConvertationQueueProperties
 ) {
+
+    init {
+        require(queueProperties.maxConcurrentConversions > 0) {
+            "converter.queue.max-concurrent-conversions must be positive, but was ${queueProperties.maxConcurrentConversions}"
+        }
+    }
+
+    // The scheduled method only fetches and dispatches; the conversions themselves run on this
+    // scope. The old runBlocking batch held the scheduler until every task of the batch finished,
+    // so new tasks were not picked up at all while any conversion was running (a wedged process,
+    // killed only by the 10-minute CliRunner timeout, stalled the whole queue for those minutes).
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // fbc is single-threaded and needs 150-230 MB of RSS; past a handful of concurrent
+    // conversions the machine only gets slower, so tasks beyond the cap wait here instead of
+    // piling up processes.
+    private val concurrencyLimiter = Semaphore(queueProperties.maxConcurrentConversions)
+
+    // Tasks being processed right now. A task keeps its ACTIVE status until the conversion
+    // finishes, so without this guard the next poll would pick the same task up again and
+    // convert it twice.
+    private val inFlight = ConcurrentHashMap.newKeySet<UUID>()
 
     @Scheduled(fixedDelay = 100)
     fun convertSourceFiles() {
         logger.trace { "Running periodically task ${this.javaClass.simpleName}" }
 
-        runBlocking {
-            taskService
-                .fetchTasksForProcessing()
-                .parallelMap(scope = CoroutineScope(Dispatchers.IO)) { it to processTask(it) }
-                .map { (task, result) ->
+        taskService
+            .fetchTasksForProcessing()
+            .filter { inFlight.add(it.id) }
+            .forEach { task -> dispatch(task) }
+    }
+
+    private fun dispatch(task: ConvertationTask) {
+        scope.launch {
+            try {
+                concurrencyLimiter.withPermit {
+                    val result = processTask(task)
                     notifyUser(task, result)
-                    task to result
-                }
-                .map { (task, result) ->
                     updateStatus(task, result)
                 }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                // The task keeps its ACTIVE status and the next poll retries it, like a failed
+                // batch used to be retried as a whole; now only this task is affected.
+                logger.error("Failed to process the convertation task: ${maskTelegramToken(exception)}", exception)
+            } finally {
+                inFlight.remove(task.id)
+            }
         }
     }
 
