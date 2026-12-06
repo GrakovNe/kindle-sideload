@@ -7,7 +7,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import mu.KotlinLogging
 import org.grakovne.sideload.kindle.common.FileDownloadService
 import org.grakovne.sideload.kindle.common.maskTelegramToken
@@ -61,8 +60,8 @@ class ConvertSourceFilePeriodicService(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // fbc is single-threaded and needs 150-230 MB of RSS; past a handful of concurrent
-    // conversions the machine only gets slower, so tasks beyond the cap wait here instead of
-    // piling up processes. The permit covers the download and the conversion, but not the
+    // conversions the machine only gets slower, so tasks beyond the cap stay unclaimed in the
+    // database queue instead of piling up processes (the poll claims only with a free permit). The permit covers the download and the conversion, but not the
     // notification or the status update, so a configured cap of N really does mean at most
     // N conversions in flight at any moment.
     private val concurrencyLimiter = Semaphore(queueProperties.maxConcurrentConversions)
@@ -75,22 +74,36 @@ class ConvertSourceFilePeriodicService(
     fun convertSourceFiles() {
         logger.trace { "Running periodically task ${this.javaClass.simpleName}" }
 
+        // No free slot: claiming now would start the claim's clock while the task only waits
+        // for a permit, and a long wait would let the claim go stale under a live worker.
+        if (concurrencyLimiter.availablePermits == 0) return
+
         val staleBefore = Instant.now().minus(STALE_LOCK_AGE)
 
-        taskService
-            .fetchTasksForProcessing(staleBefore)
-            .forEach { task ->
-                // The claim is an atomic UPDATE in the database — the place the queue actually
-                // lives. Of several pollers (a second instance during a rolling deploy, this
-                // one after a restart) exactly one wins each task, so a book is never
-                // converted or delivered twice; a task that stays claimed only while its
-                // worker is alive is retried once the claim goes stale.
-                if (taskService.claimTaskForProcessing(task.id, workerId, staleBefore)) {
-                    dispatch(task)
-                }
+        for (task in taskService.fetchTasksForProcessing(staleBefore)) {
+            // A task is claimed only with a permit already in hand, so locked_at marks the start
+            // of the actual processing and STALE_LOCK_AGE bounds the processing, not the time
+            // spent waiting in the queue. Tasks beyond the free slots stay unclaimed in the
+            // database (the queue) and are taken by a later poll or by another instance.
+            if (!concurrencyLimiter.tryAcquire()) return
+
+            // The claim is an atomic UPDATE in the database — the place the queue actually
+            // lives. Of several pollers (a second instance during a rolling deploy, this
+            // one after a restart) exactly one wins each task, so a book is never
+            // converted or delivered twice; a task that stays claimed only while its
+            // worker is alive is retried once the claim goes stale.
+            val claimed = try {
+                taskService.claimTaskForProcessing(task.id, workerId, staleBefore)
+            } catch (exception: Exception) {
+                concurrencyLimiter.release()
+                throw exception
             }
+
+            if (claimed) dispatch(task) else concurrencyLimiter.release()
+        }
     }
 
+    // Called with a permit already acquired by the poll; the coroutine owns it from here on.
     private fun dispatch(task: ConvertationTask) {
         scope.launch {
             var statusPersisted = false
@@ -98,7 +111,11 @@ class ConvertSourceFilePeriodicService(
                 // only the download+conversion holds the permit: the Telegram delivery
                 // (notifyUser, a multi-MB upload) and the status update are not fbc work and
                 // must not consume a concurrency slot
-                val result = concurrencyLimiter.withPermit { processTask(task) }
+                val result = try {
+                    processTask(task)
+                } finally {
+                    concurrencyLimiter.release()
+                }
                 notifyUser(task, result)
                 updateStatus(task, result)
                 statusPersisted = true

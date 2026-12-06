@@ -59,6 +59,9 @@ class ConvertationTaskDao(
             // tasks claimed by a live worker are hidden; a claim older than lockedBefore
             // belongs to a dead worker and is visible again (its task is stuck otherwise)
             .and(CONVERTATION_TASK.LOCKED_AT.isNull.or(CONVERTATION_TASK.LOCKED_AT.lt(toDb(lockedBefore))))
+            // oldest first: a poll claims only as many tasks as there are free slots, so the
+            // order decides who goes next — without it a task could be passed over indefinitely
+            .orderBy(CONVERTATION_TASK.CREATED_AT.asc())
             .fetch()
             .map { it.toDomain() }
     }

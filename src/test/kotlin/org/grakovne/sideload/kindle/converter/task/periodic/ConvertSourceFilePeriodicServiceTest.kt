@@ -281,7 +281,19 @@ class ConvertSourceFilePeriodicServiceTest {
 
         assertTrue(limitReached.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS), "the conversions did not start")
 
+        // the slots are busy: further polls must not claim the waiting tasks, otherwise their
+        // claims would age while they only wait for a permit and could go stale under a live worker
+        repeat(3) { sut.convertSourceFiles() }
+        verify(taskService, times(limit)).claimTaskForProcessing(any(), any(), any())
+
         release.countDown()
+
+        // the remaining tasks are claimed by later polls, as slots free up
+        val deadline = System.currentTimeMillis() + AWAIT_MILLIS
+        while (claimedBySut.size < tasks.size && System.currentTimeMillis() < deadline) {
+            sut.convertSourceFiles()
+            Thread.sleep(10)
+        }
 
         verify(taskService, timeout(AWAIT_MILLIS).times(5)).updateTask(any())
         // the semaphore caps the concurrency: every task ran, but never more than the limit at once
