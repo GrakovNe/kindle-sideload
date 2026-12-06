@@ -88,6 +88,15 @@ class DefaultConfigurationCompatibilityTest {
     }
 
     @Test
+    fun `the default configuration trades image recompression for speed and size`() {
+        // recompression costs ~60% of the conversion time on image-heavy books while the output
+        // size barely changes; jpeg q85 shrinks the AZW3/KFX output by ~27% at an indistinguishable
+        // quality on e-ink (see CONVERSION_SPEEDUP_ANALYSIS.md, section 6)
+        assertEquals(false, at("document", "images", "optimize"))
+        assertEquals(85, at("document", "images", "jpeg_quality_level"))
+    }
+
+    @Test
     fun `the default configuration ships the cover asset next to the configuration`() {
         assertEquals(listOf(CONFIGURATION_ENTRY, COVER_ENTRY), assetEntries.sorted())
     }
