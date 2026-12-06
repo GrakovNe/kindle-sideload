@@ -16,6 +16,7 @@ import org.mockito.kotlin.whenever
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class ConvertationTaskServiceTest {
 
@@ -65,16 +66,38 @@ class ConvertationTaskServiceTest {
 
     @Test
     fun `fetches only active tasks for processing`() {
+        val lockedBefore = Instant.parse("2026-08-01T00:00:00Z")
         whenever(
             repository.findByStatusInAndCreatedAtLessThan(
                 eq(listOf(ConvertationTaskStatus.ACTIVE)),
-                any()
+                any(),
+                eq(lockedBefore)
             )
         ).thenReturn(listOf(task(status = ConvertationTaskStatus.ACTIVE)))
 
-        val result = sut.fetchTasksForProcessing()
+        val result = sut.fetchTasksForProcessing(lockedBefore)
 
         assertEquals(1, result.size)
+    }
+
+    @Test
+    fun `claims a task for a worker and reports whether the claim succeeded`() {
+        val taskId = UUID.randomUUID()
+        whenever(repository.claimForProcessing(eq(taskId), eq("worker-1"), any())).thenReturn(true)
+
+        val claimed = sut.claimTaskForProcessing(taskId, "worker-1", Instant.parse("2026-08-01T00:00:00Z"))
+
+        assertTrue(claimed)
+        verify(repository).claimForProcessing(eq(taskId), eq("worker-1"), any())
+    }
+
+    @Test
+    fun `releases the claim of a task`() {
+        val taskId = UUID.randomUUID()
+
+        sut.releaseTask(taskId)
+
+        verify(repository).releaseClaim(taskId)
     }
 
     private fun task(status: ConvertationTaskStatus) = ConvertationTask(

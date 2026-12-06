@@ -45,8 +45,29 @@ class ConvertationTaskService(
             .let { Either.Right(Unit) }
     }
 
-    fun fetchTasksForProcessing() =
-        repository.findByStatusInAndCreatedAtLessThan(listOf(ConvertationTaskStatus.ACTIVE), Instant.now())
+    /**
+     * The tasks a worker may pick up: ACTIVE and either unclaimed or claimed by a worker that
+     * died ([lockedBefore] is the stale-claim boundary). Workers then claim each task atomically
+     * before processing it, so a task is handed to exactly one poller.
+     */
+    fun fetchTasksForProcessing(lockedBefore: Instant) =
+        repository.findByStatusInAndCreatedAtLessThan(
+            listOf(ConvertationTaskStatus.ACTIVE),
+            Instant.now(),
+            lockedBefore
+        )
+
+    fun claimTaskForProcessing(taskId: UUID, workerId: String, lockedBefore: Instant): Boolean =
+        repository.claimForProcessing(taskId, workerId, lockedBefore)
+
+    fun releaseTask(taskId: UUID) =
+        repository.releaseClaim(taskId)
+
+    /**
+     * The number of tasks in the queue right now, claimed or not: the worker's poll hides
+     * claimed tasks, so "is the queue drained" has to count the ACTIVE rows themselves.
+     */
+    fun countActiveTasks(): Int = repository.countByStatus(ConvertationTaskStatus.ACTIVE)
 
     companion object {
         private val logger = KotlinLogging.logger { }

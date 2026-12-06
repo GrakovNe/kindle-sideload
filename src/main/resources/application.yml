@@ -80,6 +80,12 @@ converter:
     configurationExtensions: [ "toml", "yaml", "json" ]
     converterParameters: ""
   sourceFileExtensions: [ "fb2", "fb2.zip" ]
+  queue:
+    # How many fbc conversions may run at the same time; the rest wait in the queue. fbc is
+    # single-threaded (150-230 MB RSS each) and the machine saturates at about 4-8 concurrent
+    # conversions, beyond which only the per-user latency grows. Defaults to min(logical
+    # processors, 8); lower it towards the physical core count to favour latency.
+    # max-concurrent-conversions: 4
 
 environment:
   temporaryFolder: "temporary_user_environments"

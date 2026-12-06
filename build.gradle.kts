@@ -185,6 +185,12 @@ tasks.withType<Test> {
     // derived, not hardcoded: TestDatabase.checkTestDatabaseIsNotShared() reads this to fail fast
     // if the forks are ever raised without isolating the database per fork
     systemProperty("GRADLE_PARALLEL_WORKERS", maxParallelForks)
+    // the opt-in conversion acceptance benchmark (ConversionAcceptanceBenchmarkTest):
+    // ./gradlew test --tests "*ConversionAcceptanceBenchmarkTest" -Dbenchmark.enabled=true -Dbenchmark.arm=old|new
+    systemProperty("benchmark.enabled", System.getProperty("benchmark.enabled") ?: "false")
+    systemProperty("benchmark.arm", System.getProperty("benchmark.arm") ?: "unknown")
+    systemProperty("benchmark.runtimeDir", System.getProperty("benchmark.runtimeDir") ?: "/tmp/opencode/bench-runtime")
+    systemProperty("benchmark.books.dir", System.getProperty("benchmark.books.dir") ?: "/tmp/opencode/fb2cng-research/bench")
     finalizedBy(tasks.named("jacocoTestReport"))
 }
 
