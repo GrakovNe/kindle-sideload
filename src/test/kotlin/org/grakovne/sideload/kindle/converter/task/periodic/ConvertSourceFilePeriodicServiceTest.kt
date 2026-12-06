@@ -32,6 +32,7 @@ import java.io.File
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -52,10 +53,16 @@ class ConvertSourceFilePeriodicServiceTest {
     private lateinit var sut: ConvertSourceFilePeriodicService
     private lateinit var downloaded: File
 
+    // Mimics the database claim: a task is handed to this worker exactly once — a re-claim of
+    // a task it already holds fails, like the conditional UPDATE in ConvertationTaskDao does
+    private val claimedBySut = ConcurrentHashMap.newKeySet<UUID>()
+
     @BeforeEach
     fun setUp() {
         sut = newService(maxConcurrentConversions = 4)
         downloaded = File(tempDir, "book.fb2").apply { writeText("book content") }
+        whenever(taskService.claimTaskForProcessing(any(), any(), any()))
+            .thenAnswer { claimedBySut.add(it.getArgument(0)) }
     }
 
     private fun newService(maxConcurrentConversions: Int) = ConvertSourceFilePeriodicService(
@@ -68,7 +75,7 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `converts the downloaded file and marks the task as successful`() {
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(listOf(task()))
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
         runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenReturn(Either.Right(ConversionResult("all good", "env-1", listOf(downloaded))))
@@ -91,7 +98,7 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `marks the task as failed and reports the conversion error`() {
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(listOf(task()))
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
         runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenReturn(Either.Left(UnableConvertFile("boom", "env-1")))
@@ -114,7 +121,7 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `reports a fatal error with a dedicated message when the conversion throws`() {
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(listOf(task()))
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
         runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenThrow(IllegalStateException("unexpected"))
@@ -133,7 +140,7 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `reports an unable to fetch error when the download returns nothing`() {
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(listOf(task()))
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
         runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(null) }
 
         sut.convertSourceFiles()
@@ -151,7 +158,8 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `leaves the task untouched when the download is cancelled`() {
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(listOf(task()))
+        val task = task()
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
         runBlocking {
             whenever(downloadService.download(any<String>(), any<String>()))
                 .thenThrow(CancellationException("the scope was cancelled"))
@@ -166,11 +174,26 @@ class ConvertSourceFilePeriodicServiceTest {
         // starting at all and make this assertion vacuous.
         verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
         verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
+        // the claim is given back, so the next poll retries the task right away
+        verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
+    }
+
+    @Test
+    fun `does not dispatch a task that another worker has claimed`() {
+        val task = task()
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
+        whenever(taskService.claimTaskForProcessing(eq(task.id), any(), any())).thenReturn(false)
+
+        sut.convertSourceFiles()
+
+        verify(converterService, after(AWAIT_MILLIS).never()).convertAndCollect(any<String>(), any<File>())
+        verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
+        verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
     }
 
     @Test
     fun `does not send events when there is nothing to process`() {
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(emptyList())
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(emptyList())
 
         sut.convertSourceFiles()
 
@@ -189,7 +212,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val secondStarted = CountDownLatch(1)
         val firstDownloads = AtomicInteger()
 
-        whenever(taskService.fetchTasksForProcessing())
+        whenever(taskService.fetchTasksForProcessing(any()))
             .thenReturn(listOf(first))
             .thenReturn(listOf(first, second))
 
@@ -237,7 +260,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val limit = 2
         sut = newService(maxConcurrentConversions = limit)
         val tasks = (1..5).map { task() }
-        whenever(taskService.fetchTasksForProcessing()).thenReturn(tasks)
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(tasks)
 
         val running = AtomicInteger()
         val maxObserved = AtomicInteger()

@@ -491,12 +491,13 @@ class AcceptanceScenarioTest {
     // Conversions are dispatched to the background worker, so a scenario waits for the queue to
     // drain: when the last ACTIVE task leaves the queue, its status update and every event side
     // effect (shelf item, user message, automatic STK enqueue) have completed synchronously,
-    // because the worker notifies the user before it updates the task status
+    // because the worker notifies the user before it updates the task status. The count is over
+    // the ACTIVE rows themselves: the worker's poll hides claimed (in-flight) tasks.
     private fun awaitQueueDrain() {
         val timeoutMillis = 10_000L
         val deadline = System.currentTimeMillis() + timeoutMillis
         while (System.currentTimeMillis() < deadline) {
-            if (taskService.fetchTasksForProcessing().isEmpty()) {
+            if (taskService.countActiveTasks() == 0) {
                 return
             }
             Thread.sleep(20)

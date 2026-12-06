@@ -26,8 +26,9 @@ import org.grakovne.sideload.kindle.events.internal.ConvertationFinishedStatus
 import org.springframework.beans.factory.DisposableBean
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 @Service
@@ -66,23 +67,33 @@ class ConvertSourceFilePeriodicService(
     // N conversions in flight at any moment.
     private val concurrencyLimiter = Semaphore(queueProperties.maxConcurrentConversions)
 
-    // Tasks being processed right now. A task keeps its ACTIVE status until the conversion
-    // finishes, so without this guard the next poll would pick the same task up again and
-    // convert it twice.
-    private val inFlight = ConcurrentHashMap.newKeySet<UUID>()
+    // The identity of this instance in the queue: written to convertation_task.locked_by on
+    // every claim, so the row itself shows who is processing the task.
+    private val workerId: String = UUID.randomUUID().toString()
 
     @Scheduled(fixedDelay = 100)
     fun convertSourceFiles() {
         logger.trace { "Running periodically task ${this.javaClass.simpleName}" }
 
+        val staleBefore = Instant.now().minus(STALE_LOCK_AGE)
+
         taskService
-            .fetchTasksForProcessing()
-            .filter { inFlight.add(it.id) }
-            .forEach { task -> dispatch(task) }
+            .fetchTasksForProcessing(staleBefore)
+            .forEach { task ->
+                // The claim is an atomic UPDATE in the database — the place the queue actually
+                // lives. Of several pollers (a second instance during a rolling deploy, this
+                // one after a restart) exactly one wins each task, so a book is never
+                // converted or delivered twice; a task that stays claimed only while its
+                // worker is alive is retried once the claim goes stale.
+                if (taskService.claimTaskForProcessing(task.id, workerId, staleBefore)) {
+                    dispatch(task)
+                }
+            }
     }
 
     private fun dispatch(task: ConvertationTask) {
         scope.launch {
+            var statusPersisted = false
             try {
                 // only the download+conversion holds the permit: the Telegram delivery
                 // (notifyUser, a multi-MB upload) and the status update are not fbc work and
@@ -90,6 +101,7 @@ class ConvertSourceFilePeriodicService(
                 val result = concurrencyLimiter.withPermit { processTask(task) }
                 notifyUser(task, result)
                 updateStatus(task, result)
+                statusPersisted = true
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -101,7 +113,14 @@ class ConvertSourceFilePeriodicService(
                 // and is out of scope here.
                 logger.error("Failed to process the convertation task: ${maskTelegramToken(exception)}", exception)
             } finally {
-                inFlight.remove(task.id)
+                if (!statusPersisted) {
+                    // The task is still ACTIVE in the database: give the claim back so the
+                    // next poll retries it right away instead of waiting for the stale claim
+                    // to expire. The database may already be shutting down — the failure is
+                    // not worth a second exception; the stale claim is the fallback.
+                    runCatching { taskService.releaseTask(task.id) }
+                        .onFailure { logger.warn("Could not release the claim of the task ${task.id}", it) }
+                }
             }
         }
     }
@@ -159,6 +178,12 @@ class ConvertSourceFilePeriodicService(
 
     companion object {
         private val logger = KotlinLogging.logger { }
+
+        // A claim must outlive the longest legitimate processing of a task: the download
+        // (three attempts with a second between them) plus the single fbc run, which the
+        // CliRunner kills after 10 minutes. A claim older than this belongs to a worker that
+        // died mid-conversion, and its task becomes claimable again instead of staying stuck.
+        private val STALE_LOCK_AGE: Duration = Duration.ofMinutes(15)
     }
 
     // Cancels the scope on shutdown: coroutines waiting at suspension points stop instead of
