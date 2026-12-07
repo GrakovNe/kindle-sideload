@@ -1,6 +1,10 @@
 package org.grakovne.sideload.kindle.converter.task.periodic
 
 import arrow.core.Either
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import org.grakovne.sideload.kindle.common.FileDownloadException
 import org.grakovne.sideload.kindle.common.FileDownloadService
@@ -29,7 +33,9 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.slf4j.LoggerFactory
 import java.io.File
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -66,12 +72,18 @@ class ConvertSourceFilePeriodicServiceTest {
             .thenAnswer { claimedBySut.add(it.getArgument(0)) }
     }
 
-    private fun newService(maxConcurrentConversions: Int) = ConvertSourceFilePeriodicService(
+    private fun newService(
+        maxConcurrentConversions: Int,
+        downloadRetryMaxAge: Duration? = null
+    ) = ConvertSourceFilePeriodicService(
         downloadService,
         converterService,
         taskService,
         eventSender,
-        ConvertationQueueProperties().apply { this.maxConcurrentConversions = maxConcurrentConversions }
+        ConvertationQueueProperties().apply {
+            this.maxConcurrentConversions = maxConcurrentConversions
+            downloadRetryMaxAge?.let { this.downloadRetryMaxAge = it }
+        }
     )
 
     @Test
@@ -177,6 +189,71 @@ class ConvertSourceFilePeriodicServiceTest {
         verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
         verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
         verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
+    }
+
+    @Test
+    fun `gives up on a task whose transient download failure outlives the retry window`() {
+        sut = newService(maxConcurrentConversions = 4, downloadRetryMaxAge = Duration.ofHours(1))
+        val task = task().copy(createdAt = Instant.now().minus(Duration.ofHours(2)))
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
+        runBlocking {
+            whenever(downloadService.download(any<String>(), any<String>()))
+                .thenThrow(FileDownloadException(retryable = true, message = "the connection keeps dropping"))
+        }
+
+        sut.convertSourceFiles()
+
+        // a transient failure that outlives the retry window is permanent in practice (the
+        // Telegram file link itself is only guaranteed for an hour): the task must reach the
+        // terminal state — FAILED and the user asked to send the file again — instead of a
+        // task that keeps failing being retried forever, once per poll cycle
+        val events = argumentCaptor<ConvertationFinishedEvent>()
+        verify(eventSender, timeout(AWAIT_MILLIS)).sendEvent(events.capture())
+        assertEquals(ConvertationFinishedStatus.FAILED, events.firstValue.status)
+        assertEquals(UnableFetchFile, events.firstValue.failureReason)
+
+        val tasks = argumentCaptor<ConvertationTask>()
+        verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
+        assertEquals(ConvertationTaskStatus.FAILED, tasks.firstValue.status)
+    }
+
+    @Test
+    fun `warns about a transient download failure once per task and retries it quietly afterwards`() {
+        val task = task()
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
+        runBlocking {
+            whenever(downloadService.download(any<String>(), any<String>()))
+                .thenThrow(FileDownloadException(retryable = true, message = "the connection keeps dropping"))
+        }
+
+        val events = captureLogEvents {
+            sut.convertSourceFiles()
+            verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
+
+            // the next poll picks the task up again, as it does in production every ~100 ms
+            claimedBySut.remove(task.id)
+            sut.convertSourceFiles()
+            verify(taskService, timeout(AWAIT_MILLIS).times(2)).releaseTask(task.id)
+        }
+
+        // the log appender forwards every WARN to the superusers: a task that keeps failing
+        // must not message them once per poll cycle, one WARN per task is the signal
+        val warnings = events.filter { it.first == Level.WARN }
+        assertEquals(
+            1,
+            warnings.size,
+            "a task that keeps failing must produce exactly one WARN, got: ${warnings.map { it.second }}"
+        )
+        assertTrue(warnings.single().second.contains(task.id.toString()))
+
+        val retryDecisions = events.filter {
+            it.second.contains("will be retried after a transient download failure")
+        }
+        assertEquals(2, retryDecisions.size, "every failed cycle must log its retry decision")
+        assertTrue(
+            retryDecisions.all { it.first == Level.DEBUG },
+            "the per-cycle retry decision must stay at DEBUG, not WARN"
+        )
     }
 
     @Test
@@ -332,11 +409,33 @@ class ConvertSourceFilePeriodicServiceTest {
         assertTrue(exception.message.orEmpty().contains("max-concurrent-conversions"))
     }
 
+    private fun captureLogEvents(action: () -> Unit): List<Pair<Level, String>> {
+        val logger = LoggerFactory.getLogger(ConvertSourceFilePeriodicService::class.java) as Logger
+        val previousLevel = logger.level
+        // the test runtime logs at INFO by default; DEBUG is needed to observe the per-cycle
+        // retry decisions the assertions below count, and the level is restored afterwards
+        logger.level = Level.DEBUG
+        val appender = ListAppender<ILoggingEvent>()
+        appender.start()
+        logger.addAppender(appender)
+
+        try {
+            action()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+
+        return appender.list.map { it.level to it.formattedMessage }
+    }
+
     private fun task(sourceFileUrl: String = "https://example.com/book.fb2") = ConvertationTask(
         id = UUID.randomUUID(),
         userId = "user-1",
         sourceFileUrl = sourceFileUrl,
-        createdAt = Instant.parse("2026-08-01T00:00:00Z"),
+        // the retry window is anchored at the creation, so the fixture tasks must be fresh
+        // unless a test is specifically about the window having expired
+        createdAt = Instant.now(),
         failReason = null,
         status = ConvertationTaskStatus.ACTIVE,
         fileName = "book.fb2"

@@ -1,5 +1,6 @@
 package org.grakovne.sideload.kindle.common
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -17,6 +18,7 @@ import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.client.ClientHttpResponse
 import org.springframework.web.client.HttpClientErrorException
+import org.springframework.web.client.HttpServerErrorException
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.ResponseExtractor
 import org.springframework.web.client.RestTemplate
@@ -211,6 +213,65 @@ class FileDownloadServiceTest {
     }
 
     @Test
+    fun `retries when the server fails with a 5xx`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            attempts++
+            if (attempts < 3) throw HttpServerErrorException(HttpStatusCode.valueOf(500), "Internal Server Error")
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("recovered".toByteArray()))
+        }
+
+        val result = sut.download("https://example.com/a.txt", "a.txt")
+
+        assertEquals(3, attempts, "a 5xx is a transient failure and must be retried")
+        assertNotNull(result)
+        assertEquals("recovered", result.readText())
+        assertTrue(result.delete())
+    }
+
+    @Test
+    fun `an exhausted download keeps every failure at DEBUG and never warns`() = runTest {
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenThrow(ResourceAccessException("always down"))
+
+        val events = captureLogEvents { runCatching { sut.download("https://example.com/a.txt", "a.txt") } }
+
+        // the retry loop runs once per task retry cycle, and the log appender forwards every
+        // WARN to the superusers; the WARN-level decision belongs to the callers — the task
+        // queue reports a failing task once, the config upload handler reports once per upload
+        val warnings = events.filter { it.first == Level.WARN }
+        assertTrue(warnings.isEmpty(), "the retry loop must not log at WARN, got: ${warnings.map { it.second }}")
+
+        val attemptFailures = events.filter { it.second.contains("failed due to") }
+        assertEquals(3, attemptFailures.size)
+        assertTrue(
+            attemptFailures.all { it.first == Level.DEBUG },
+            "a failed attempt that is retried must log at DEBUG, not WARN"
+        )
+        assertTrue(
+            events.any { it.second.contains("All 3 attempts failed") && it.first == Level.DEBUG },
+            "the exhaustion of all attempts must still be logged, at DEBUG"
+        )
+    }
+
+    @Test
     fun `propagates the cancellation instead of retrying it`() = runTest {
         var attempts = 0
         whenever(
@@ -294,8 +355,15 @@ class FileDownloadServiceTest {
         assertTrue(messages.any { "file/bot***/documents/file_7195.fb2%20%281%29" in it })
     }
 
-    private suspend fun captureLogs(action: suspend () -> Unit): List<String> {
+    private suspend fun captureLogs(action: suspend () -> Unit): List<String> =
+        captureLogEvents(action).map { it.second }
+
+    private suspend fun captureLogEvents(action: suspend () -> Unit): List<Pair<Level, String>> {
         val logger = LoggerFactory.getLogger(FileDownloadService::class.java) as Logger
+        val previousLevel = logger.level
+        // the test runtime logs at INFO by default, which would filter out the DEBUG events
+        // the assertions below check; the level is restored for the other tests
+        logger.level = Level.DEBUG
         val appender = ListAppender<ILoggingEvent>()
         appender.start()
         logger.addAppender(appender)
@@ -304,9 +372,10 @@ class FileDownloadServiceTest {
             action()
         } finally {
             logger.detachAppender(appender)
+            logger.level = previousLevel
         }
 
-        return appender.list.map { it.formattedMessage }
+        return appender.list.map { it.level to it.formattedMessage }
     }
 
     @Nested

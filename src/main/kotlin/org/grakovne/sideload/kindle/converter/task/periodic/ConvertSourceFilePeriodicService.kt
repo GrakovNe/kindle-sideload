@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 @Service
@@ -40,9 +41,14 @@ class ConvertSourceFilePeriodicService(
     queueProperties: ConvertationQueueProperties
 ) : DisposableBean {
 
+    private val downloadRetryMaxAge: Duration = queueProperties.downloadRetryMaxAge
+
     init {
         require(queueProperties.maxConcurrentConversions > 0) {
             "converter.queue.max-concurrent-conversions must be positive, but was ${queueProperties.maxConcurrentConversions}"
+        }
+        require(!downloadRetryMaxAge.isNegative && !downloadRetryMaxAge.isZero) {
+            "converter.queue.download-retry-max-age must be positive, but was $downloadRetryMaxAge"
         }
     }
 
@@ -70,6 +76,13 @@ class ConvertSourceFilePeriodicService(
     // The identity of this instance in the queue: written to convertation_task.locked_by on
     // every claim, so the row itself shows who is processing the task.
     private val workerId: String = UUID.randomUUID().toString()
+
+    // The tasks whose transient download failure was already reported at WARN. A failing task
+    // is retried every poll cycle, and the log appender forwards every WARN to the superusers:
+    // one WARN per task per process lifetime is the signal, repeating it would spam them. A
+    // restart may warn again — persisting this would not be worth it. One UUID per book that
+    // ever hit a transient failure: negligible next to the queue itself.
+    private val transientFailuresWarned = ConcurrentHashMap.newKeySet<UUID>()
 
     @Scheduled(fixedDelay = 100)
     fun convertSourceFiles() {
@@ -123,10 +136,11 @@ class ConvertSourceFilePeriodicService(
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: FileDownloadException) {
-                // retryable == true (the permanent case never leaves processTask): the task
-                // keeps its ACTIVE status and the next poll retries it. FileDownloadService
-                // has already logged the attempts and the exhaustion, so there is nothing
-                // new to say here.
+                // Only the retriable, still-in-window case comes through here: processTask
+                // maps both terminal cases (a rejected request, an exhausted retry window)
+                // to UnableFetchFile. The task keeps its ACTIVE status and the next poll
+                // retries it; processTask reported the first failure of this task at WARN
+                // already, the per-cycle decision stays at DEBUG
                 logger.debug { "The task ${task.id} will be retried after a transient download failure" }
             } catch (exception: Exception) {
                 // The task keeps its ACTIVE status and the next poll retries it, like a failed
@@ -196,10 +210,23 @@ class ConvertSourceFilePeriodicService(
         // and be retried after the restart, not be marked FAILED with a bogus fatal error
         throw ex
     } catch (ex: FileDownloadException) {
-        // A transient failure (the Telegram edge dropped the connection, a timeout) must not
-        // burn the book: rethrow it, the claim is given back and the next poll retries the
-        // task. A rejection of the request itself (a 404 for an expired file link) is final.
-        if (ex.retryable) throw ex
+        if (ex.retryable && task.createdAt.isAfter(Instant.now().minus(downloadRetryMaxAge))) {
+            // A transient failure (the Telegram edge dropped the connection, a timeout) must
+            // not burn the book: rethrow it, the claim is given back and the next poll
+            // retries the task. The WARN goes once per task — the retry loop runs every poll
+            // cycle and would otherwise forward a WARN storm to the superusers
+            if (transientFailuresWarned.add(task.id)) {
+                logger.warn { "Transient download failure on the task ${task.id}, it will be retried: ${ex.message}" }
+            }
+            throw ex
+        }
+        // A rejection of the request itself (a 404 for an expired file link), or a transient
+        // failure that outlived the retry window: final — FAILED and the user is asked to
+        // send the file again, instead of a task that keeps failing being retried forever
+        if (ex.retryable) {
+            logger.warn { "Giving up on the task ${task.id} after repeated transient download failures: ${ex.message}" }
+        }
+        transientFailuresWarned.remove(task.id)
         Either.Left(UnableFetchFile)
     } catch (ex: Exception) {
         logger.error("Fatal error occurred while file convert task: ${maskTelegramToken(ex)}")

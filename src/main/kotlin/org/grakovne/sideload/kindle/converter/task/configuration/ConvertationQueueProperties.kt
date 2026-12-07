@@ -2,6 +2,7 @@ package org.grakovne.sideload.kindle.converter.task.configuration
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Configuration
+import java.time.Duration
 
 @Configuration
 @ConfigurationProperties(prefix = "converter.queue")
@@ -21,4 +22,19 @@ class ConvertationQueueProperties {
      * throughput.
      */
     var maxConcurrentConversions: Int = minOf(Runtime.getRuntime().availableProcessors(), 8)
+
+    /**
+     * How long a task whose download keeps failing transiently is retried before it is given
+     * up on (FAILED, the user is asked to send the file again).
+     *
+     * The window is anchored at the task's creation — the moment its download link was
+     * generated. Telegram guarantees such a link for at least an hour, so a transient failure
+     * that outlives the window is permanent in practice: an expired link answers with a 404
+     * (a terminal case on its own), but a broken network path or a corrupt URL never does, and
+     * without the window such a task would be retried forever — churning the queue every
+     * couple of seconds and, because the log appender forwards every WARN to the superusers,
+     * spamming them. The default covers any observed Telegram outage (minutes) with a wide
+     * margin.
+     */
+    var downloadRetryMaxAge: Duration = Duration.ofHours(2)
 }
