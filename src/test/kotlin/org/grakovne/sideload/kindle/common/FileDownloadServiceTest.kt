@@ -24,11 +24,12 @@ import org.springframework.web.client.ResponseExtractor
 import org.springframework.web.client.RestTemplate
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.SocketException
 import java.net.URI
+import java.net.http.HttpConnectTimeoutException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -273,7 +274,7 @@ class FileDownloadServiceTest {
     }
 
     @Test
-    fun `does not retry a local failure the template merely wrapped`() = runTest {
+    fun `does not retry a failure of the local file write`() = runTest {
         var attempts = 0
         whenever(
             restTemplate.execute(
@@ -282,22 +283,95 @@ class FileDownloadServiceTest {
                 isNull(),
                 any<ResponseExtractor<*>>()
             )
-        ).thenAnswer {
+        ).thenAnswer { invocation ->
             attempts++
-            throw ResourceAccessException("I/O error", FileNotFoundException("No space left on device"))
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            (extractor as ResponseExtractor<File>).extractData(mockHttpBody("content".toByteArray()))
         }
 
-        val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.txt", "a.txt") }
+        // a directory at the target path makes the write fail like a read-only mount would
+        val fileName = "blocked_" + (System.nanoTime() % 1_000_000) + ".txt"
+        val blocked = File(System.getProperty("java.io.tmpdir"), fileName)
+        assertTrue(blocked.mkdirs())
 
-        assertFalse(exception.retryable, "a full disk or a missing permission will not heal with a retry")
-        assertEquals(1, attempts)
+        try {
+            val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.txt", fileName) }
+
+            assertFalse(exception.retryable, "a local write failure will not heal with a retry")
+            assertEquals(1, attempts)
+        } finally {
+            runCatching { blocked.delete() }
+        }
+    }
+
+    @Test
+    fun `retries the connect timeout of the jdk http client`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            attempts++
+            if (attempts < 3) throw ResourceAccessException("I/O error", HttpConnectTimeoutException("connect timed out"))
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("recovered".toByteArray()))
+        }
+
+        val result = sut.download("https://example.com/a.txt", "a.txt")
+
+        assertEquals(3, attempts, "a client timeout is a transient failure and must be retried")
+        assertNotNull(result)
+        assertEquals("recovered", result.readText())
+        assertTrue(result.delete())
+    }
+
+    @Test
+    fun `retries a bare io failure of the jdk http client`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            attempts++
+            if (attempts < 3) throw ResourceAccessException("I/O error", IOException("HTTP/1.1 header parser received no bytes"))
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("recovered".toByteArray()))
+        }
+
+        val result = sut.download("https://example.com/a.txt", "a.txt")
+
+        assertEquals(3, attempts, "a transport failure without a socket cause is still transient")
+        assertNotNull(result)
+        assertEquals("recovered", result.readText())
+        assertTrue(result.delete())
     }
 
     @Test
     fun `deletes the partial file when the connection drops mid-stream`() = runTest {
-        // ByteArrayInputStream.transferTo copies its buffer without touching read(),
-        // so the drop is simulated at transferTo itself
+        // every read entry point drops after the first bytes, whichever one the copy uses
+        var delivered = false
         val brokenBody = object : ByteArrayInputStream("partially downloaded bytes".toByteArray()) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (delivered) throw SocketException("connection reset")
+                delivered = true
+                return super.read(b, off, minOf(len, 4))
+            }
+
             override fun transferTo(out: OutputStream): Long {
                 out.write("partial".toByteArray())
                 throw SocketException("connection reset")

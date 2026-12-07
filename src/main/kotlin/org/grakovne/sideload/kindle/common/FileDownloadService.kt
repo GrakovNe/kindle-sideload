@@ -6,18 +6,14 @@ import mu.KotlinLogging
 import org.apache.commons.lang3.RandomStringUtils
 import org.springframework.http.HttpMethod
 import org.springframework.stereotype.Service
-import org.springframework.util.StreamUtils
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
-import java.io.EOFException
 import java.io.File
-import java.net.SocketException
-import java.net.SocketTimeoutException
+import java.io.IOException
+import java.io.InputStream
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.Locale
-import javax.net.ssl.SSLException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
@@ -37,16 +33,20 @@ class FileDownloadService(
         {
             val name = link.substringAfterLast("/")
 
-            val file = when (fileName) {
-                null -> File.createTempFile(RandomStringUtils.randomAlphabetic(3), "_$name")
-                else -> createSafeTempFile(fileName)
+            val file = try {
+                when (fileName) {
+                    null -> File.createTempFile(RandomStringUtils.randomAlphabetic(3), "_$name")
+                    else -> createSafeTempFile(fileName)
+                }
+            } catch (ex: IOException) {
+                throw LocalDownloadException(ex)
             }
 
             logger.debug { "Created empty temporary file: ${file.absoluteFile}" }
 
             val body = it.body
             try {
-                file.outputStream().use { out -> StreamUtils.copy(body, out) }
+                copyToLocal(body, file)
             } catch (ex: Exception) {
                 runCatching { file.delete() }
                 throw ex
@@ -56,6 +56,28 @@ class FileDownloadService(
             file
         }
     )
+
+    // the read side is the network and propagates untouched for the template to wrap; only
+    // the write side is tagged, so a full disk is not retried as a network failure
+    private fun copyToLocal(body: InputStream, file: File) {
+        val out = try {
+            file.outputStream()
+        } catch (ex: IOException) {
+            throw LocalDownloadException(ex)
+        }
+        out.use { stream ->
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
+            while (true) {
+                val count = body.read(buffer)
+                if (count < 0) break
+                try {
+                    stream.write(buffer, 0, count)
+                } catch (ex: IOException) {
+                    throw LocalDownloadException(ex)
+                }
+            }
+        }
+    }
 
     private suspend fun <T> withRetry(link: String, operation: () -> T): T {
         var lastException: Exception? = null
@@ -88,28 +110,15 @@ class FileDownloadService(
         throw FileDownloadException(retryable = true, failureMessage(link, MAX_RETRY_ATTEMPTS, lastException))
     }
 
-    // Spring wraps every IOException from the extractor — network and local alike — into a
-    // ResourceAccessException, so transience is decided by the cause, not by the wrapper
+    // the template wraps every network failure into ResourceAccessException; local file
+    // failures are tagged LocalDownloadException before that, so everything else is permanent
     private fun Throwable.isTransient(): Boolean = when (this) {
         is RestClientResponseException ->
             statusCode.is5xxServerError || statusCode.value() == TOO_MANY_REQUESTS || statusCode.value() == REQUEST_TIMEOUT
 
-        is ResourceAccessException -> hasNetworkCause()
+        is ResourceAccessException -> true
 
         else -> false
-    }
-
-    private fun Throwable.hasNetworkCause(): Boolean {
-        var cause: Throwable? = cause
-        while (cause != null) {
-            if (cause is SocketException || cause is SocketTimeoutException || cause is SSLException ||
-                cause is UnknownHostException || cause is EOFException
-            ) {
-                return true
-            }
-            cause = cause.cause
-        }
-        return false
     }
 
     private fun backoffMillis(attempt: Int): Long {
@@ -149,5 +158,10 @@ class FileDownloadService(
         private const val BACKOFF_JITTER_SPAN = 0.5
         private const val TOO_MANY_REQUESTS = 429
         private const val REQUEST_TIMEOUT = 408
+        private const val COPY_BUFFER_SIZE = 8192
     }
 }
+
+// a RuntimeException on purpose: RestTemplate wraps every IOException from the extractor
+// into ResourceAccessException, and the wrapped failure would be indistinguishable
+private class LocalDownloadException(cause: Throwable) : RuntimeException(cause)
