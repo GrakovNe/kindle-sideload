@@ -46,8 +46,6 @@ class FileDownloadServiceTest {
         return response
     }
 
-    // the trailing vararg of RestTemplate.execute is intentionally left unmatched, which
-    // makes Mockito accept the (empty) vararg in production
     private fun bindNextDownload(body: ClientHttpResponse) {
         whenever(
             restTemplate.execute(
@@ -287,8 +285,6 @@ class FileDownloadServiceTest {
     @Test
     @Timeout(20)
     fun `download requests an already encoded link without encoding it once more`() = runTest {
-        // a String passed to RestTemplate is expanded as a uri template and re-encoded, so an
-        // already percent-encoded link must reach the wire as a URI or Telegram answers 404
         val server = ServerSocket(0)
         val requestLine = CompletableFuture<String>()
         Thread {
@@ -350,7 +346,6 @@ class FileDownloadServiceTest {
     private suspend fun captureLogEvents(action: suspend () -> Unit): List<Pair<Level, String>> {
         val logger = LoggerFactory.getLogger(FileDownloadService::class.java) as Logger
         val previousLevel = logger.level
-        // the test runtime logs at INFO, which would filter out the DEBUG events checked below
         logger.level = Level.DEBUG
         val appender = ListAppender<ILoggingEvent>()
         appender.start()
@@ -417,7 +412,6 @@ class FileDownloadServiceTest {
 
         @Test
         fun `creation is side-effect free and points at a not-yet-existing file`() {
-            // a random base keeps the assertion free of clashes with unrelated system temp files
             val randomBase = "side_effect_free_" + (System.nanoTime() % 1_000_000)
             val file = sut.createSafeTempFile("$randomBase.epub")
 

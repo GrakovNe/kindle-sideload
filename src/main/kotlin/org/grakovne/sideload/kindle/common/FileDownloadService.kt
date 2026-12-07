@@ -58,8 +58,7 @@ class FileDownloadService(
                 throw ex
             } catch (ex: Exception) {
                 if (!ex.isTransient()) {
-                    // stays at WARN though the exhaustion below is DEBUG: a permanent failure ends
-                    // the task at once, so this fires once per download and never cycles
+                    // WARN is safe here: a permanent rejection ends the task, so it fires once
                     logger.warn { "Download of ${maskTelegramToken(link)} rejected permanently: ${maskTelegramToken(ex.message)}" }
                     throw FileDownloadException(retryable = false, failureMessage(link, attempt + 1, ex))
                 }
@@ -73,8 +72,7 @@ class FileDownloadService(
             }
         }
 
-        // DEBUG, not WARN: this runs once per task retry cycle and every WARN is forwarded
-        // to the superusers; the WARN-level decision belongs to the callers
+        // DEBUG, not WARN: the log appender forwards every WARN to the superusers
         logger.debug { "All $MAX_RETRY_ATTEMPTS attempts failed to download from remote. Last exception: ${maskTelegramToken(lastException?.toString())}" }
         throw FileDownloadException(retryable = true, failureMessage(link, MAX_RETRY_ATTEMPTS, lastException))
     }
@@ -84,7 +82,6 @@ class FileDownloadService(
         else -> true
     }
 
-    // jitter: tasks failing together must not retry in lockstep into the same burst
     private fun backoffMillis(attempt: Int): Long {
         val base = RETRY_BACKOFF_BASE_MS shl attempt
         return (base * (BACKOFF_JITTER_FLOOR + Random.nextDouble() * BACKOFF_JITTER_SPAN)).toLong()

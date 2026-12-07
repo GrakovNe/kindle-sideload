@@ -57,7 +57,6 @@ class UserConfigurationUploadSubmitHandler(
                 .let { bot.getFullFilePath(it) }
                 .let { fileDownloadService.download(it) }
         } catch (ex: FileDownloadException) {
-            // no automatic retry here: the download already retried three times, the user can resend
             logger.warn { "Could not download the uploaded configuration: ${ex.message}" }
             return Either.Left(InternalError)
         }

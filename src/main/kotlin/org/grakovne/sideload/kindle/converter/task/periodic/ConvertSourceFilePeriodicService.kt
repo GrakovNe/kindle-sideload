@@ -56,19 +56,13 @@ class ConvertSourceFilePeriodicService(
         }
     }
 
-    // conversions run here so the scheduler is never held by a wedged fbc process; shutdown
-    // cancellation is cooperative — a conversion blocked on fbc finishes, its task stays
-    // ACTIVE and is picked up again after the restart
+    // cancellation is cooperative: a blocked conversion finishes and is picked up after restart
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // the permit covers the download and the conversion, not the delivery or the status
-    // update, so a cap of N really means at most N conversions in flight
     private val concurrencyLimiter = Semaphore(queueProperties.maxConcurrentConversions)
 
     private val workerId: String = UUID.randomUUID().toString()
 
-    // WARN-once per task: a failing task is retried every poll cycle and every WARN is
-    // forwarded to the superusers; a restart may warn again, persisting this is not worth it
     private val transientFailuresWarned = ConcurrentHashMap.newKeySet<UUID>()
 
     private val nextDownloadRetryAt = ConcurrentHashMap<UUID, Instant>()
@@ -77,16 +71,12 @@ class ConvertSourceFilePeriodicService(
     fun convertSourceFiles() {
         logger.trace { "Running periodically task ${this.javaClass.simpleName}" }
 
-        // claiming without a free permit would start the claim's clock while the task only
-        // waits, and a stale claim under a live worker risks processing the task twice
         if (concurrencyLimiter.availablePermits == 0) return
 
         val now = Instant.now()
         val staleBefore = now.minus(STALE_LOCK_AGE)
 
         for (task in taskService.fetchTasksForProcessing(staleBefore)) {
-            // the list is oldest-first: a just-failed task would otherwise be claimed ahead
-            // of the healthy tasks behind it, every cycle
             val retryAt = nextDownloadRetryAt[task.id]
             if (retryAt != null && retryAt.isAfter(now)) continue
 
@@ -107,8 +97,6 @@ class ConvertSourceFilePeriodicService(
         scope.launch {
             var statusPersisted = false
             try {
-                // only the download+conversion holds the permit: the Telegram delivery
-                // (a multi-MB upload) and the status update must not consume a slot
                 val result = try {
                     processTask(task)
                 } finally {
@@ -122,20 +110,12 @@ class ConvertSourceFilePeriodicService(
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: FileDownloadException) {
-                // only the retriable, still-in-window case reaches here: processTask maps
-                // both terminal cases to UnableFetchFile
                 nextDownloadRetryAt[task.id] = Instant.now().plus(downloadRetryBackOff)
                 logger.debug { "The task ${task.id} will be retried after a transient download failure" }
             } catch (exception: Exception) {
-                // the task keeps ACTIVE and the next poll retries it. Known inherited
-                // limitation: a task failing for other reasons is retried forever; a
-                // terminal counter would need a schema change
                 logger.error("Failed to process the convertation task: ${maskTelegramToken(exception)}", exception)
             } finally {
                 if (!statusPersisted) {
-                    // give the claim back so the next poll retries the still-ACTIVE task
-                    // right away; the DB may already be shutting down, stale claim is the
-                    // fallback
                     runCatching { taskService.releaseTask(task.id) }
                         .onFailure { logger.warn("Could not release the claim of the task ${task.id}", it) }
                 }
@@ -189,15 +169,11 @@ class ConvertSourceFilePeriodicService(
         throw ex
     } catch (ex: FileDownloadException) {
         if (ex.retryable && task.createdAt.isAfter(Instant.now().minus(downloadRetryMaxAge))) {
-            // a transient failure must not burn the book; WARN once per task, the retry loop
-            // runs every poll cycle
             if (transientFailuresWarned.add(task.id)) {
                 logger.warn { "Transient download failure on the task ${task.id}, it will be retried: ${ex.message}" }
             }
             throw ex
         }
-        // a request rejected by the server itself, or a transient failure that outlived the
-        // retry window: terminal
         if (ex.retryable) {
             logger.warn { "Giving up on the task ${task.id} after repeated transient download failures: ${ex.message}" }
         }
@@ -211,8 +187,7 @@ class ConvertSourceFilePeriodicService(
     companion object {
         private val logger = KotlinLogging.logger { }
 
-        // must outlive the longest legitimate processing: download retries plus the fbc run,
-        // which the CliRunner kills after 10 minutes
+        // the CliRunner kills the fbc run after 10 minutes, so legitimate processing fits here
         private val STALE_LOCK_AGE: Duration = Duration.ofMinutes(15)
     }
 

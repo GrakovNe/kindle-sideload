@@ -60,8 +60,6 @@ class ConvertSourceFilePeriodicServiceTest {
     private lateinit var sut: ConvertSourceFilePeriodicService
     private lateinit var downloaded: File
 
-    // Mimics the database claim: a task is handed to this worker exactly once — a re-claim of
-    // a task it already holds fails, like the conditional UPDATE in ConvertationTaskDao does
     private val claimedBySut = ConcurrentHashMap.newKeySet<UUID>()
 
     @BeforeEach
@@ -226,7 +224,6 @@ class ConvertSourceFilePeriodicServiceTest {
             sut.convertSourceFiles()
             verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
 
-            // wait out the backoff and free the mock claim so the second poll can re-claim
             Thread.sleep(300)
             claimedBySut.remove(task.id)
             sut.convertSourceFiles()
@@ -256,7 +253,6 @@ class ConvertSourceFilePeriodicServiceTest {
         sut = newService(maxConcurrentConversions = 1)
         val failing = task("https://example.com/failing.fb2").copy(createdAt = Instant.now().minusSeconds(60))
         val healthy = task("https://example.com/healthy.fb2")
-        // oldest first, like the database queue returns them: the failing task is ahead
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(failing, healthy))
         runBlocking {
             whenever(downloadService.download(eq(failing.sourceFileUrl), any<String>()))
@@ -275,8 +271,6 @@ class ConvertSourceFilePeriodicServiceTest {
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
         assertEquals(ConvertationTaskStatus.SUCCESS, tasks.firstValue.status)
-        // claims happen synchronously inside the poll, so right after the second poll this
-        // count is final
         verify(taskService, times(1)).claimTaskForProcessing(eq(failing.id), any(), any())
     }
 
@@ -291,8 +285,6 @@ class ConvertSourceFilePeriodicServiceTest {
 
         sut.convertSourceFiles()
 
-        // no destroy() here: cancelling the scope could prevent the coroutine from starting
-        // at all and make the never() assertions vacuous
         verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
         verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
         verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
@@ -425,7 +417,6 @@ class ConvertSourceFilePeriodicServiceTest {
     private fun captureLogEvents(action: () -> Unit): List<Pair<Level, String>> {
         val logger = LoggerFactory.getLogger(ConvertSourceFilePeriodicService::class.java) as Logger
         val previousLevel = logger.level
-        // the test runtime logs at INFO, which would filter out the DEBUG events counted below
         logger.level = Level.DEBUG
         val appender = ListAppender<ILoggingEvent>()
         appender.start()
@@ -445,7 +436,6 @@ class ConvertSourceFilePeriodicServiceTest {
         id = UUID.randomUUID(),
         userId = "user-1",
         sourceFileUrl = sourceFileUrl,
-        // the retry window is anchored at creation, so the fixture must be fresh
         createdAt = Instant.now(),
         failReason = null,
         status = ConvertationTaskStatus.ACTIVE,
@@ -453,11 +443,9 @@ class ConvertSourceFilePeriodicServiceTest {
     )
 
     companion object {
-        // the conversions are dispatched in the background, so the assertions wait for them
         private const val AWAIT_MILLIS = 5_000L
         private const val AWAIT_SECONDS = 30L
 
-        // a poll that blocked on the conversions themselves would take at least this long
         private const val BLOCKING_POLL_LIMIT_MILLIS = 2_000L
     }
 }

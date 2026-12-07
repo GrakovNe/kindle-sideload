@@ -62,8 +62,7 @@ class UserConfigurationUploadSubmitHandlerTest {
     private val stateService: UserActivityStateService = mock()
     private val properties = FileUploadProperties().apply { maxSize = 100 }
 
-    // the real FileDownloadService: it is final and its suspend download cannot be stubbed
-    // with the mockito-kotlin setup used in this project, so the production path runs here
+    // FileDownloadService is final: its suspend download cannot be stubbed with mockito-kotlin
     private val fileDownloadService = FileDownloadService(restTemplate)
 
     private val handler = UserConfigurationUploadSubmitHandler(
@@ -199,8 +198,6 @@ class UserConfigurationUploadSubmitHandlerTest {
         verify(stateService, never()).setCurrentState(any(), any())
     }
 
-    // the trailing vararg of RestTemplate.execute is intentionally left unmatched, which
-    // makes Mockito accept the (empty) vararg in production
     private fun bindDownload(file: ByteArray) {
         whenever(
             restTemplate.execute(
