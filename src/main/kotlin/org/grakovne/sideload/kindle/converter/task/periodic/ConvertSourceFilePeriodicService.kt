@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import mu.KotlinLogging
+import org.grakovne.sideload.kindle.common.FileDownloadException
 import org.grakovne.sideload.kindle.common.FileDownloadService
 import org.grakovne.sideload.kindle.common.maskTelegramToken
 import org.grakovne.sideload.kindle.converter.ConversionResult
@@ -121,6 +122,12 @@ class ConvertSourceFilePeriodicService(
                 statusPersisted = true
             } catch (exception: CancellationException) {
                 throw exception
+            } catch (exception: FileDownloadException) {
+                // retryable == true (the permanent case never leaves processTask): the task
+                // keeps its ACTIVE status and the next poll retries it. FileDownloadService
+                // has already logged the attempts and the exhaustion, so there is nothing
+                // new to say here.
+                logger.debug { "The task ${task.id} will be retried after a transient download failure" }
             } catch (exception: Exception) {
                 // The task keeps its ACTIVE status and the next poll retries it, like a failed
                 // batch used to be retried as a whole; now only this task is affected.
@@ -179,15 +186,21 @@ class ConvertSourceFilePeriodicService(
     }
 
     private suspend fun processTask(task: ConvertationTask): Either<ConvertationError, ConversionResult> = try {
-        downloadService
-            .download(task.sourceFileUrl, fileName = task.fileName)
-            ?.let { converterService.convertAndCollect(task.userId, it) }
-            ?: Either.Left(UnableFetchFile)
+        converterService.convertAndCollect(
+            task.userId,
+            downloadService.download(task.sourceFileUrl, fileName = task.fileName)
+        )
     } catch (ex: CancellationException) {
         // a cancellation (e.g. the scope being cancelled on shutdown, surfacing inside the
         // download retries) is not a conversion failure: the task must keep its ACTIVE status
         // and be retried after the restart, not be marked FAILED with a bogus fatal error
         throw ex
+    } catch (ex: FileDownloadException) {
+        // A transient failure (the Telegram edge dropped the connection, a timeout) must not
+        // burn the book: rethrow it, the claim is given back and the next poll retries the
+        // task. A rejection of the request itself (a 404 for an expired file link) is final.
+        if (ex.retryable) throw ex
+        Either.Left(UnableFetchFile)
     } catch (ex: Exception) {
         logger.error("Fatal error occurred while file convert task: ${maskTelegramToken(ex)}")
         Either.Left(FatalError(maskTelegramToken(ex.stackTraceToString())))
@@ -197,9 +210,10 @@ class ConvertSourceFilePeriodicService(
         private val logger = KotlinLogging.logger { }
 
         // A claim must outlive the longest legitimate processing of a task: the download
-        // (three attempts with a second between them) plus the single fbc run, which the
-        // CliRunner kills after 10 minutes. A claim older than this belongs to a worker that
-        // died mid-conversion, and its task becomes claimable again instead of staying stuck.
+        // (three attempts with a sub-second to ~1s backoff between them) plus the single fbc
+        // run, which the CliRunner kills after 10 minutes. A claim older than this belongs to
+        // a worker that died mid-conversion, and its task becomes claimable again instead of
+        // staying stuck.
         private val STALE_LOCK_AGE: Duration = Duration.ofMinutes(15)
     }
 

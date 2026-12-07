@@ -7,18 +7,29 @@ import org.apache.commons.lang3.RandomStringUtils
 import org.springframework.http.HttpMethod
 import org.springframework.stereotype.Service
 import org.springframework.util.StreamUtils
+import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URI
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 
 @Service
 class FileDownloadService(
     private val restTemplate: RestTemplate
 ) {
 
-    suspend fun download(link: String, fileName: String? = null): File? = withRetry { tryDownload(link, fileName) }
+    /**
+     * @throws FileDownloadException when the file could not be fetched; its [FileDownloadException.retryable]
+     * tells whether another attempt later could still succeed.
+     */
+    suspend fun download(link: String, fileName: String? = null): File = withRetry(link) {
+        // RestTemplate.execute is @Nullable in the Spring API, but the extractor below always
+        // yields a file; a null here would be a contract violation, surfaced as a retryable failure
+        tryDownload(link, fileName) ?: error("the download response carried no body")
+    }
 
     private fun tryDownload(link: String, fileName: String?): File? = restTemplate.execute(
         URI.create(link),
@@ -41,26 +52,55 @@ class FileDownloadService(
         }
     )
 
-    private suspend fun <T> withRetry(operation: () -> T?): T? {
+    private suspend fun <T> withRetry(link: String, operation: () -> T): T {
         var lastException: Exception? = null
 
         repeat(MAX_RETRY_ATTEMPTS) { attempt ->
             try {
                 logger.debug { "Attempt ${attempt + 1} of $MAX_RETRY_ATTEMPTS to download file" }
                 return operation()
+            } catch (ex: CancellationException) {
+                // a cancelled scope must not be retried into a bogus failure: propagate it so
+                // the caller keeps the task retryable instead of reporting a download error
+                throw ex
             } catch (ex: Exception) {
-                lastException = ex
-                logger.warn { "Attempt ${attempt + 1} of $MAX_RETRY_ATTEMPTS failed due to: ${maskTelegramToken(ex.message)}" }
-
-                if (attempt < MAX_RETRY_ATTEMPTS - 1) {
-                    delay(RETRY_DELAY_MS)
+                if (!ex.isTransient()) {
+                    // the server answered the request itself (a 404 for an expired file link):
+                    // retrying the same request cannot change the answer
+                    logger.warn { "Download of ${maskTelegramToken(link)} rejected permanently: ${maskTelegramToken(ex.message)}" }
+                    throw FileDownloadException(retryable = false, failureMessage(link, attempt + 1, ex))
                 }
+
+                lastException = ex
+                logger.debug { "Attempt ${attempt + 1} of $MAX_RETRY_ATTEMPTS failed due to: ${maskTelegramToken(ex.message)}" }
+            }
+
+            if (attempt < MAX_RETRY_ATTEMPTS - 1) {
+                delay(backoffMillis(attempt))
             }
         }
 
         logger.warn { "All $MAX_RETRY_ATTEMPTS attempts failed to download from remote. Last exception: ${maskTelegramToken(lastException?.message)}" }
-        return null
+        throw FileDownloadException(retryable = true, failureMessage(link, MAX_RETRY_ATTEMPTS, lastException))
     }
+
+    // A 4xx answer other than 429 rejects the request itself; everything else (connection
+    // resets, the TLS handshake terminated by the remote, timeouts, 429, 5xx) is a
+    // transient failure another attempt can survive.
+    private fun Throwable.isTransient(): Boolean = when (this) {
+        is RestClientResponseException -> !statusCode.is4xxClientError || statusCode.value() == TOO_MANY_REQUESTS
+        else -> true
+    }
+
+    // Exponential with jitter: the Telegram edge drops connections in short bursts, and
+    // several tasks failing together must not retry in lockstep into the same burst.
+    private fun backoffMillis(attempt: Int): Long {
+        val base = RETRY_BACKOFF_BASE_MS shl attempt
+        return (base * (BACKOFF_JITTER_FLOOR + Random.nextDouble() * BACKOFF_JITTER_SPAN)).toLong()
+    }
+
+    private fun failureMessage(link: String, attempts: Int, last: Throwable?): String =
+        "Download of ${maskTelegramToken(link)} failed after $attempts attempt(s): ${maskTelegramToken(last?.toString())}"
 
     fun createSafeTempFile(originalName: String?): File {
         val name = originalName?.trim().orEmpty().ifEmpty { "file" }
@@ -86,6 +126,9 @@ class FileDownloadService(
     companion object {
         private val logger = KotlinLogging.logger { }
         private const val MAX_RETRY_ATTEMPTS = 3
-        private const val RETRY_DELAY_MS = 1000L
+        private const val RETRY_BACKOFF_BASE_MS = 500L
+        private const val BACKOFF_JITTER_FLOOR = 0.75
+        private const val BACKOFF_JITTER_SPAN = 0.5
+        private const val TOO_MANY_REQUESTS = 429
     }
 }

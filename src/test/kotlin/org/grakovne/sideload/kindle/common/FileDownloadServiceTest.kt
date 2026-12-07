@@ -24,12 +24,13 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.ServerSocket
 import java.net.URI
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FileDownloadServiceTest {
@@ -133,10 +134,102 @@ class FileDownloadServiceTest {
             throw ResourceAccessException("always down")
         }
 
+        val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.txt", "a.txt") }
+
+        assertTrue(exception.retryable, "a network failure must be reported as retryable")
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun `the exception of an exhausted download masks the bot token`() = runTest {
+        val token = "6586219940:AAF8repTIYK_mb9xBjsM-yDySV4PAYNnxD0"
+        val link = "https://api.telegram.org/file/bot$token/documents/file_7195.fb2"
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenThrow(
+            ResourceAccessException("I/O error on GET request for \"$link\": Remote host terminated the handshake")
+        )
+
+        val exception = assertFailsWith<FileDownloadException> { sut.download(link) }
+
+        assertFalse(token in exception.message.orEmpty(), "the exception message must not carry the raw token")
+        assertTrue("file/bot***/documents/file_7195.fb2" in exception.message.orEmpty())
+    }
+
+    @Test
+    fun `does not retry when the server rejects the request itself`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer {
+            attempts++
+            throw HttpClientErrorException(HttpStatusCode.valueOf(404), "Not Found")
+        }
+
+        val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.txt", "a.txt") }
+
+        assertFalse(exception.retryable, "a 404 for an expired file link will not change with a retry")
+        assertEquals(1, attempts, "a permanent rejection must fail fast, without retrying")
+    }
+
+    @Test
+    fun `retries when the server rate limits the download`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            attempts++
+            if (attempts < 3) throw HttpClientErrorException(HttpStatusCode.valueOf(429), "Too Many Requests")
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("recovered".toByteArray()))
+        }
+
         val result = sut.download("https://example.com/a.txt", "a.txt")
 
-        assertNull(result)
-        assertEquals(3, attempts)
+        assertEquals(3, attempts, "a 429 is a transient failure and must be retried")
+        assertNotNull(result)
+        assertEquals("recovered", result.readText())
+        assertTrue(result.delete())
+    }
+
+    @Test
+    fun `propagates the cancellation instead of retrying it`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer {
+            attempts++
+            throw CancellationException("the scope was cancelled")
+        }
+
+        assertFailsWith<CancellationException> { sut.download("https://example.com/a.txt", "a.txt") }
+
+        // a cancelled scope must not be retried into a bogus failure: the cancellation
+        // propagates after the first attempt, leaving the caller's task retryable
+        assertEquals(1, attempts)
     }
 
     @Test
@@ -194,7 +287,7 @@ class FileDownloadServiceTest {
             )
         )
 
-        val messages = captureLogs { sut.download(link, "book.fb2") }
+        val messages = captureLogs { runCatching { sut.download(link, "book.fb2") } }
 
         assertTrue(messages.isNotEmpty())
         assertFalse(messages.any { token in it })

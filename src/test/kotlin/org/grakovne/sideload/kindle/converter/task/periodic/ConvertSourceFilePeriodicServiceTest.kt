@@ -2,6 +2,7 @@ package org.grakovne.sideload.kindle.converter.task.periodic
 
 import arrow.core.Either
 import kotlinx.coroutines.runBlocking
+import org.grakovne.sideload.kindle.common.FileDownloadException
 import org.grakovne.sideload.kindle.common.FileDownloadService
 import org.grakovne.sideload.kindle.converter.ConversionResult
 import org.grakovne.sideload.kindle.converter.ConverterService
@@ -139,9 +140,12 @@ class ConvertSourceFilePeriodicServiceTest {
     }
 
     @Test
-    fun `reports an unable to fetch error when the download returns nothing`() {
+    fun `reports an unable to fetch error when the download is permanently rejected`() {
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(null) }
+        runBlocking {
+            whenever(downloadService.download(any<String>(), any<String>()))
+                .thenThrow(FileDownloadException(retryable = false, message = "404 for an expired file link"))
+        }
 
         sut.convertSourceFiles()
 
@@ -154,6 +158,25 @@ class ConvertSourceFilePeriodicServiceTest {
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
         assertEquals(ConvertationTaskStatus.FAILED, tasks.firstValue.status)
+    }
+
+    @Test
+    fun `keeps the task active and gives the claim back when the download fails transiently`() {
+        val task = task()
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
+        runBlocking {
+            whenever(downloadService.download(any<String>(), any<String>()))
+                .thenThrow(FileDownloadException(retryable = true, message = "Remote host terminated the handshake"))
+        }
+
+        sut.convertSourceFiles()
+
+        // a transient download failure (the Telegram edge dropped the connection) must not
+        // burn the book: no FAILED status, no failure notification — the claim is given back
+        // and the next poll retries the task
+        verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
+        verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
+        verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
     }
 
     @Test

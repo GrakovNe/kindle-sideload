@@ -4,6 +4,7 @@ import arrow.core.Either
 import com.pengrad.telegrambot.TelegramBot
 import com.pengrad.telegrambot.request.GetFile
 import mu.KotlinLogging
+import org.grakovne.sideload.kindle.common.FileDownloadException
 import org.grakovne.sideload.kindle.common.FileDownloadService
 import org.grakovne.sideload.kindle.common.configuration.FileUploadProperties
 import org.grakovne.sideload.kindle.common.navigation.ButtonService
@@ -49,12 +50,18 @@ class UserConfigurationUploadSubmitHandler(
             return Either.Left(FileIsTooLargeError)
         }
 
-        val configurationFile = bot
-            .execute(GetFile(file.fileId()))
-            .file()
-            .let { bot.getFullFilePath(it) }
-            .let { fileDownloadService.download(it) }
-            ?: return Either.Left(InternalError)
+        val configurationFile = try {
+            bot
+                .execute(GetFile(file.fileId()))
+                .file()
+                .let { bot.getFullFilePath(it) }
+                .let { fileDownloadService.download(it) }
+        } catch (ex: FileDownloadException) {
+            // the user can send the configuration again; a transient failure is not worth
+            // an automatic retry here, the download already retried it three times
+            logger.warn { "Could not download the uploaded configuration: ${ex.message}" }
+            return Either.Left(InternalError)
+        }
 
         return userConverterConfigurationService
             .updateConverterConfiguration(event.user, configurationFile)
