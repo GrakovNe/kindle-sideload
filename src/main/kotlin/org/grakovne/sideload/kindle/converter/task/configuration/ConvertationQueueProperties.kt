@@ -34,7 +34,9 @@ class ConvertationQueueProperties {
      * without the window such a task would be retried forever — churning the queue every
      * couple of seconds and, because the log appender forwards every WARN to the superusers,
      * spamming them. The default covers any observed Telegram outage (minutes) with a wide
-     * margin.
+     * margin. A task that waited long in a congested queue therefore retries for less
+     * time than one processed immediately; with the queue drained by the cap's own
+     * throughput this only matters during an outage that outlasts the window.
      */
     var downloadRetryMaxAge: Duration = Duration.ofHours(2)
 
@@ -48,6 +50,10 @@ class ConvertationQueueProperties {
      * hold every concurrency slot and starve the healthy ones until the retry window
      * burns them out. The delay bounds a failing task's slot occupancy to a few percent
      * even as a group, at the cost of a delayed start after a Telegram outage ends.
+     *
+     * The pacing is per-instance: with several pollers (a rolling deploy) each instance
+     * paces its own claims and the database claim stays the only arbitration — the
+     * protection degrades to a doubled retry frequency, it does not break.
      */
     var downloadRetryBackOff: Duration = Duration.ofSeconds(30)
 }
