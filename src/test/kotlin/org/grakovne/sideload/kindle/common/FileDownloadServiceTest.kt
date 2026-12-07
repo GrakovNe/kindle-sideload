@@ -46,12 +46,8 @@ class FileDownloadServiceTest {
         return response
     }
 
-    /**
-     * Stubs [RestTemplate.execute] to route [body] through the real extractor supplied by
-     * [FileDownloadService.download], so the production code path is exercised. The `RequestCallback`
-     * is a literal `null` in production, so it is matched with `isNull()`; the trailing vararg is
-     * intentionally left unmatched, which makes Mockito accept the (empty) vararg.
-     */
+    // the trailing vararg of RestTemplate.execute is intentionally left unmatched, which
+    // makes Mockito accept the (empty) vararg in production
     private fun bindNextDownload(body: ClientHttpResponse) {
         whenever(
             restTemplate.execute(
@@ -253,9 +249,6 @@ class FileDownloadServiceTest {
 
         val events = captureLogEvents { runCatching { sut.download("https://example.com/a.txt", "a.txt") } }
 
-        // the retry loop runs once per task retry cycle, and the log appender forwards every
-        // WARN to the superusers; the WARN-level decision belongs to the callers — the task
-        // queue reports a failing task once, the config upload handler reports once per upload
         val warnings = events.filter { it.first == Level.WARN }
         assertTrue(warnings.isEmpty(), "the retry loop must not log at WARN, got: ${warnings.map { it.second }}")
 
@@ -288,18 +281,14 @@ class FileDownloadServiceTest {
 
         assertFailsWith<CancellationException> { sut.download("https://example.com/a.txt", "a.txt") }
 
-        // a cancelled scope must not be retried into a bogus failure: the cancellation
-        // propagates after the first attempt, leaving the caller's task retryable
         assertEquals(1, attempts)
     }
 
     @Test
     @Timeout(20)
     fun `download requests an already encoded link without encoding it once more`() = runTest {
-        // Telegram hands over an already percent encoded file link ("file_7195.fb2%20%281%29").
-        // Passing it to RestTemplate as a String makes it expand the value as a uri template and
-        // encode it a second time, so the request goes for a path containing a literal "%2520"
-        // and Telegram answers 404. The link has to reach the wire exactly as it was given.
+        // a String passed to RestTemplate is expanded as a uri template and re-encoded, so an
+        // already percent-encoded link must reach the wire as a URI or Telegram answers 404
         val server = ServerSocket(0)
         val requestLine = CompletableFuture<String>()
         Thread {
@@ -361,8 +350,7 @@ class FileDownloadServiceTest {
     private suspend fun captureLogEvents(action: suspend () -> Unit): List<Pair<Level, String>> {
         val logger = LoggerFactory.getLogger(FileDownloadService::class.java) as Logger
         val previousLevel = logger.level
-        // the test runtime logs at INFO by default, which would filter out the DEBUG events
-        // the assertions below check; the level is restored for the other tests
+        // the test runtime logs at INFO, which would filter out the DEBUG events checked below
         logger.level = Level.DEBUG
         val appender = ListAppender<ILoggingEvent>()
         appender.start()

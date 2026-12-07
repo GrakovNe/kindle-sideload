@@ -62,9 +62,8 @@ class UserConfigurationUploadSubmitHandlerTest {
     private val stateService: UserActivityStateService = mock()
     private val properties = FileUploadProperties().apply { maxSize = 100 }
 
-    // The real [FileDownloadService] drives the production download path against the
-    // mocked [RestTemplate]; [FileDownloadService] itself is final and its suspend
-    // `download` cannot be stubbed with the mockito-kotlin setup used in this project.
+    // the real FileDownloadService: it is final and its suspend download cannot be stubbed
+    // with the mockito-kotlin setup used in this project, so the production path runs here
     private val fileDownloadService = FileDownloadService(restTemplate)
 
     private val handler = UserConfigurationUploadSubmitHandler(
@@ -200,13 +199,8 @@ class UserConfigurationUploadSubmitHandlerTest {
         verify(stateService, never()).setCurrentState(any(), any())
     }
 
-    /**
-     * Stubs [RestTemplate.execute] to route the production extractor of
-     * [FileDownloadService.download]: the [file] body is downloaded into a real temporary
-     * file. The `RequestCallback` is a literal `null` in production, so it is matched with
-     * `isNull()`; the trailing vararg is intentionally left unmatched, which makes Mockito
-     * accept the (empty) vararg.
-     */
+    // the trailing vararg of RestTemplate.execute is intentionally left unmatched, which
+    // makes Mockito accept the (empty) vararg in production
     private fun bindDownload(file: ByteArray) {
         whenever(
             restTemplate.execute(

@@ -21,13 +21,7 @@ class FileDownloadService(
     private val restTemplate: RestTemplate
 ) {
 
-    /**
-     * @throws FileDownloadException when the file could not be fetched; its [FileDownloadException.retryable]
-     * tells whether another attempt later could still succeed.
-     */
     suspend fun download(link: String, fileName: String? = null): File = withRetry(link) {
-        // RestTemplate.execute is @Nullable in the Spring API, but the extractor below always
-        // yields a file; a null here would be a contract violation, surfaced as a retryable failure
         tryDownload(link, fileName) ?: error("the download response carried no body")
     }
 
@@ -60,16 +54,12 @@ class FileDownloadService(
                 logger.debug { "Attempt ${attempt + 1} of $MAX_RETRY_ATTEMPTS to download file" }
                 return operation()
             } catch (ex: CancellationException) {
-                // a cancelled scope must not be retried into a bogus failure: propagate it so
-                // the caller keeps the task retryable instead of reporting a download error
+                // rethrow: retrying a cancellation would turn a shutdown into a bogus download failure
                 throw ex
             } catch (ex: Exception) {
                 if (!ex.isTransient()) {
-                    // the server answered the request itself (a 404 for an expired file link):
-                    // retrying the same request cannot change the answer. Unlike the exhaustion
-                    // log below, this one stays at WARN: a permanent failure ends the task
-                    // immediately, so it fires once per download and never cycles — and in the
-                    // task path it is the only log carrying the rejection reason
+                    // stays at WARN though the exhaustion below is DEBUG: a permanent failure ends
+                    // the task at once, so this fires once per download and never cycles
                     logger.warn { "Download of ${maskTelegramToken(link)} rejected permanently: ${maskTelegramToken(ex.message)}" }
                     throw FileDownloadException(retryable = false, failureMessage(link, attempt + 1, ex))
                 }
@@ -83,24 +73,18 @@ class FileDownloadService(
             }
         }
 
-        // DEBUG, not WARN: this loop runs once per task retry cycle, and the log appender
-        // forwards everything at or above telegram.level (WARN in production) to the
-        // superusers — the WARN-level decision belongs to the callers (the task queue
-        // reports a failing task once, the config upload handler reports once per upload)
+        // DEBUG, not WARN: this runs once per task retry cycle and every WARN is forwarded
+        // to the superusers; the WARN-level decision belongs to the callers
         logger.debug { "All $MAX_RETRY_ATTEMPTS attempts failed to download from remote. Last exception: ${maskTelegramToken(lastException?.toString())}" }
         throw FileDownloadException(retryable = true, failureMessage(link, MAX_RETRY_ATTEMPTS, lastException))
     }
 
-    // A 4xx answer other than 429 rejects the request itself; everything else (connection
-    // resets, the TLS handshake terminated by the remote, timeouts, 429, 5xx) is a
-    // transient failure another attempt can survive.
     private fun Throwable.isTransient(): Boolean = when (this) {
         is RestClientResponseException -> !statusCode.is4xxClientError || statusCode.value() == TOO_MANY_REQUESTS
         else -> true
     }
 
-    // Exponential with jitter: the Telegram edge drops connections in short bursts, and
-    // several tasks failing together must not retry in lockstep into the same burst.
+    // jitter: tasks failing together must not retry in lockstep into the same burst
     private fun backoffMillis(attempt: Int): Long {
         val base = RETRY_BACKOFF_BASE_MS shl attempt
         return (base * (BACKOFF_JITTER_FLOOR + Random.nextDouble() * BACKOFF_JITTER_SPAN)).toLong()

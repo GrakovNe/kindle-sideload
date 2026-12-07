@@ -185,9 +185,6 @@ class ConvertSourceFilePeriodicServiceTest {
 
         sut.convertSourceFiles()
 
-        // a transient download failure (the Telegram edge dropped the connection) must not
-        // burn the book: no FAILED status, no failure notification — the claim is given back
-        // and the next poll retries the task
         verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
         verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
         verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
@@ -205,10 +202,6 @@ class ConvertSourceFilePeriodicServiceTest {
 
         sut.convertSourceFiles()
 
-        // a transient failure that outlives the retry window is permanent in practice (the
-        // Telegram file link itself is only guaranteed for an hour): the task must reach the
-        // terminal state — FAILED and the user asked to send the file again — instead of a
-        // task that keeps failing being retried forever, once per poll cycle
         val events = argumentCaptor<ConvertationFinishedEvent>()
         verify(eventSender, timeout(AWAIT_MILLIS)).sendEvent(events.capture())
         assertEquals(ConvertationFinishedStatus.FAILED, events.firstValue.status)
@@ -221,7 +214,6 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `warns about a transient download failure once per task and retries it quietly afterwards`() {
-        // a short backoff so the second poll cycle can run inside the test
         sut = newService(maxConcurrentConversions = 4, downloadRetryBackOff = Duration.ofMillis(100))
         val task = task()
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
@@ -234,16 +226,13 @@ class ConvertSourceFilePeriodicServiceTest {
             sut.convertSourceFiles()
             verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
 
-            // the next poll picks the task up again once its backoff has passed, as it does
-            // in production
+            // wait out the backoff and free the mock claim so the second poll can re-claim
             Thread.sleep(300)
             claimedBySut.remove(task.id)
             sut.convertSourceFiles()
             verify(taskService, timeout(AWAIT_MILLIS).times(2)).releaseTask(task.id)
         }
 
-        // the log appender forwards every WARN to the superusers: a task that keeps failing
-        // must not message them once per poll cycle, one WARN per task is the signal
         val warnings = events.filter { it.first == Level.WARN }
         assertEquals(
             1,
@@ -280,17 +269,14 @@ class ConvertSourceFilePeriodicServiceTest {
         sut.convertSourceFiles()
         verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(failing.id)
 
-        // the failing task is in its backoff: the single slot must go to the healthy task
-        // behind it, instead of the failing task reclaiming the oldest-first position again
         sut.convertSourceFiles()
 
         verify(converterService, timeout(AWAIT_MILLIS)).convertAndCollect(any<String>(), any<File>())
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
         assertEquals(ConvertationTaskStatus.SUCCESS, tasks.firstValue.status)
-        // claims happen synchronously inside the poll, so right after the second poll the
-        // count is final: the failing task must not have been claimed again during its
-        // backoff (in production the re-claim would succeed — the release above freed it)
+        // claims happen synchronously inside the poll, so right after the second poll this
+        // count is final
         verify(taskService, times(1)).claimTaskForProcessing(eq(failing.id), any(), any())
     }
 
@@ -305,14 +291,10 @@ class ConvertSourceFilePeriodicServiceTest {
 
         sut.convertSourceFiles()
 
-        // a cancellation (e.g. the scope being cancelled on shutdown) must not turn into a
-        // FAILED status or a bogus fatal message: the task keeps its ACTIVE status and is
-        // retried after the restart. No destroy() here: the mock throws the cancellation
-        // deterministically, while cancelling the scope could prevent the coroutine from
-        // starting at all and make this assertion vacuous.
+        // no destroy() here: cancelling the scope could prevent the coroutine from starting
+        // at all and make the never() assertions vacuous
         verify(taskService, after(AWAIT_MILLIS).never()).updateTask(any<ConvertationTask>())
         verify(eventSender, after(AWAIT_MILLIS).never()).sendEvent(any<ConvertationFinishedEvent>())
-        // the claim is given back, so the next poll retries the task right away
         verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
     }
 
@@ -372,7 +354,6 @@ class ConvertSourceFilePeriodicServiceTest {
         sut.convertSourceFiles()
         assertTrue(firstStarted.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS), "the first conversion did not start")
 
-        // the poll must return while the first conversion is still blocked, ...
         val pollStartedAt = System.nanoTime()
         sut.convertSourceFiles()
         val pollElapsedMillis = (System.nanoTime() - pollStartedAt) / 1_000_000
@@ -381,13 +362,11 @@ class ConvertSourceFilePeriodicServiceTest {
             "the poll blocked for $pollElapsedMillis ms while a conversion was running"
         )
 
-        // ... and the next poll picks the new task up instead of waiting for the first one
         assertTrue(secondStarted.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS), "the second task was not picked up")
 
         releaseFirst.countDown()
 
         verify(taskService, timeout(AWAIT_MILLIS).times(2)).updateTask(any())
-        // the in-flight task was not picked up and converted a second time
         assertEquals(1, firstDownloads.get(), "the in-flight task was dispatched again")
         verify(converterService, times(1)).convertAndCollect(any<String>(), eq(firstFile))
         verify(converterService, times(1)).convertAndCollect(any<String>(), eq(secondFile))
@@ -419,14 +398,11 @@ class ConvertSourceFilePeriodicServiceTest {
 
         assertTrue(limitReached.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS), "the conversions did not start")
 
-        // the slots are busy: further polls must not claim the waiting tasks, otherwise their
-        // claims would age while they only wait for a permit and could go stale under a live worker
         repeat(3) { sut.convertSourceFiles() }
         verify(taskService, times(limit)).claimTaskForProcessing(any(), any(), any())
 
         release.countDown()
 
-        // the remaining tasks are claimed by later polls, as slots free up
         val deadline = System.currentTimeMillis() + AWAIT_MILLIS
         while (claimedBySut.size < tasks.size && System.currentTimeMillis() < deadline) {
             sut.convertSourceFiles()
@@ -434,7 +410,6 @@ class ConvertSourceFilePeriodicServiceTest {
         }
 
         verify(taskService, timeout(AWAIT_MILLIS).times(5)).updateTask(any())
-        // the semaphore caps the concurrency: every task ran, but never more than the limit at once
         assertEquals(limit, maxObserved.get())
     }
 
@@ -450,8 +425,7 @@ class ConvertSourceFilePeriodicServiceTest {
     private fun captureLogEvents(action: () -> Unit): List<Pair<Level, String>> {
         val logger = LoggerFactory.getLogger(ConvertSourceFilePeriodicService::class.java) as Logger
         val previousLevel = logger.level
-        // the test runtime logs at INFO by default; DEBUG is needed to observe the per-cycle
-        // retry decisions the assertions below count, and the level is restored afterwards
+        // the test runtime logs at INFO, which would filter out the DEBUG events counted below
         logger.level = Level.DEBUG
         val appender = ListAppender<ILoggingEvent>()
         appender.start()
@@ -471,8 +445,7 @@ class ConvertSourceFilePeriodicServiceTest {
         id = UUID.randomUUID(),
         userId = "user-1",
         sourceFileUrl = sourceFileUrl,
-        // the retry window is anchored at the creation, so the fixture tasks must be fresh
-        // unless a test is specifically about the window having expired
+        // the retry window is anchored at creation, so the fixture must be fresh
         createdAt = Instant.now(),
         failReason = null,
         status = ConvertationTaskStatus.ACTIVE,
@@ -484,7 +457,7 @@ class ConvertSourceFilePeriodicServiceTest {
         private const val AWAIT_MILLIS = 5_000L
         private const val AWAIT_SECONDS = 30L
 
-        // a poll that blocks on the conversions themselves would take at least this long
+        // a poll that blocked on the conversions themselves would take at least this long
         private const val BLOCKING_POLL_LIMIT_MILLIS = 2_000L
     }
 }
