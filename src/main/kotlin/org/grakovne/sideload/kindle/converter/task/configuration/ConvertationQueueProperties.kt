@@ -25,7 +25,7 @@ class ConvertationQueueProperties {
 
     /**
      * How long a task whose download keeps failing transiently is retried before it is given
-     * up on (FAILED, the user is asked to send the file again).
+     * up on (FAILED, the user is notified of the failure).
      *
      * The window is anchored at the task's creation — the moment its download link was
      * generated. Telegram guarantees such a link for at least an hour, so a transient failure
@@ -37,4 +37,17 @@ class ConvertationQueueProperties {
      * margin.
      */
     var downloadRetryMaxAge: Duration = Duration.ofHours(2)
+
+    /**
+     * How long a task whose download just failed transiently waits before the poll may
+     * claim it again.
+     *
+     * The poll is oldest-first, so a failing task released for the next poll would be
+     * claimed before the healthy tasks behind it on every cycle; a group of failing tasks
+     * (a file corrupt in the database, a persistent per-file server error) would then
+     * hold every concurrency slot and starve the healthy ones until the retry window
+     * burns them out. The delay bounds a failing task's slot occupancy to a few percent
+     * even as a group, at the cost of a delayed start after a Telegram outage ends.
+     */
+    var downloadRetryBackOff: Duration = Duration.ofSeconds(30)
 }

@@ -74,7 +74,8 @@ class ConvertSourceFilePeriodicServiceTest {
 
     private fun newService(
         maxConcurrentConversions: Int,
-        downloadRetryMaxAge: Duration? = null
+        downloadRetryMaxAge: Duration? = null,
+        downloadRetryBackOff: Duration? = null
     ) = ConvertSourceFilePeriodicService(
         downloadService,
         converterService,
@@ -83,6 +84,7 @@ class ConvertSourceFilePeriodicServiceTest {
         ConvertationQueueProperties().apply {
             this.maxConcurrentConversions = maxConcurrentConversions
             downloadRetryMaxAge?.let { this.downloadRetryMaxAge = it }
+            downloadRetryBackOff?.let { this.downloadRetryBackOff = it }
         }
     )
 
@@ -219,6 +221,8 @@ class ConvertSourceFilePeriodicServiceTest {
 
     @Test
     fun `warns about a transient download failure once per task and retries it quietly afterwards`() {
+        // a short backoff so the second poll cycle can run inside the test
+        sut = newService(maxConcurrentConversions = 4, downloadRetryBackOff = Duration.ofMillis(100))
         val task = task()
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
         runBlocking {
@@ -230,7 +234,9 @@ class ConvertSourceFilePeriodicServiceTest {
             sut.convertSourceFiles()
             verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(task.id)
 
-            // the next poll picks the task up again, as it does in production every ~100 ms
+            // the next poll picks the task up again once its backoff has passed, as it does
+            // in production
+            Thread.sleep(300)
             claimedBySut.remove(task.id)
             sut.convertSourceFiles()
             verify(taskService, timeout(AWAIT_MILLIS).times(2)).releaseTask(task.id)
@@ -254,6 +260,38 @@ class ConvertSourceFilePeriodicServiceTest {
             retryDecisions.all { it.first == Level.DEBUG },
             "the per-cycle retry decision must stay at DEBUG, not WARN"
         )
+    }
+
+    @Test
+    fun `paces a task that keeps failing so it does not starve the healthy tasks behind it`() {
+        sut = newService(maxConcurrentConversions = 1)
+        val failing = task("https://example.com/failing.fb2").copy(createdAt = Instant.now().minusSeconds(60))
+        val healthy = task("https://example.com/healthy.fb2")
+        // oldest first, like the database queue returns them: the failing task is ahead
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(failing, healthy))
+        runBlocking {
+            whenever(downloadService.download(eq(failing.sourceFileUrl), any<String>()))
+                .thenThrow(FileDownloadException(retryable = true, message = "the connection keeps dropping"))
+            whenever(downloadService.download(eq(healthy.sourceFileUrl), any<String>())).thenReturn(downloaded)
+        }
+        whenever(converterService.convertAndCollect(any<String>(), any<File>()))
+            .thenReturn(Either.Right(ConversionResult("all good", "env-1", listOf(downloaded))))
+
+        sut.convertSourceFiles()
+        verify(taskService, timeout(AWAIT_MILLIS)).releaseTask(failing.id)
+
+        // the failing task is in its backoff: the single slot must go to the healthy task
+        // behind it, instead of the failing task reclaiming the oldest-first position again
+        sut.convertSourceFiles()
+
+        verify(converterService, timeout(AWAIT_MILLIS)).convertAndCollect(any<String>(), any<File>())
+        val tasks = argumentCaptor<ConvertationTask>()
+        verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
+        assertEquals(ConvertationTaskStatus.SUCCESS, tasks.firstValue.status)
+        // claims happen synchronously inside the poll, so right after the second poll the
+        // count is final: the failing task must not have been claimed again during its
+        // backoff (in production the re-claim would succeed — the release above freed it)
+        verify(taskService, times(1)).claimTaskForProcessing(eq(failing.id), any(), any())
     }
 
     @Test

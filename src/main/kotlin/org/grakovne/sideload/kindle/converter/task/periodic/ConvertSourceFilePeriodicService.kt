@@ -42,6 +42,7 @@ class ConvertSourceFilePeriodicService(
 ) : DisposableBean {
 
     private val downloadRetryMaxAge: Duration = queueProperties.downloadRetryMaxAge
+    private val downloadRetryBackOff: Duration = queueProperties.downloadRetryBackOff
 
     init {
         require(queueProperties.maxConcurrentConversions > 0) {
@@ -49,6 +50,9 @@ class ConvertSourceFilePeriodicService(
         }
         require(!downloadRetryMaxAge.isNegative && !downloadRetryMaxAge.isZero) {
             "converter.queue.download-retry-max-age must be positive, but was $downloadRetryMaxAge"
+        }
+        require(!downloadRetryBackOff.isNegative && !downloadRetryBackOff.isZero) {
+            "converter.queue.download-retry-back-off must be positive, but was $downloadRetryBackOff"
         }
     }
 
@@ -84,6 +88,11 @@ class ConvertSourceFilePeriodicService(
     // ever hit a transient failure: negligible next to the queue itself.
     private val transientFailuresWarned = ConcurrentHashMap.newKeySet<UUID>()
 
+    // When each task that just failed a transient download may be claimed again. An entry
+    // exists only while the task is pacing; it is removed as soon as the task reaches a
+    // result (a successful conversion or a terminal failure).
+    private val nextDownloadRetryAt = ConcurrentHashMap<UUID, Instant>()
+
     @Scheduled(fixedDelay = 100)
     fun convertSourceFiles() {
         logger.trace { "Running periodically task ${this.javaClass.simpleName}" }
@@ -92,9 +101,17 @@ class ConvertSourceFilePeriodicService(
         // for a permit, and a long wait would let the claim go stale under a live worker.
         if (concurrencyLimiter.availablePermits == 0) return
 
-        val staleBefore = Instant.now().minus(STALE_LOCK_AGE)
+        val now = Instant.now()
+        val staleBefore = now.minus(STALE_LOCK_AGE)
 
         for (task in taskService.fetchTasksForProcessing(staleBefore)) {
+            // A task in its download-retry backoff stays unclaimed: the list is oldest-first,
+            // so claiming a just-failed task again would put it ahead of the healthy tasks
+            // behind it, and a group of failing tasks would hold every slot until the retry
+            // window burns them out
+            val retryAt = nextDownloadRetryAt[task.id]
+            if (retryAt != null && retryAt.isAfter(now)) continue
+
             // A task is claimed only with a permit already in hand, so locked_at marks the start
             // of the actual processing and STALE_LOCK_AGE bounds the processing, not the time
             // spent waiting in the queue. Tasks beyond the free slots stay unclaimed in the
@@ -130,6 +147,10 @@ class ConvertSourceFilePeriodicService(
                 } finally {
                     concurrencyLimiter.release()
                 }
+                // the task reached a result: it leaves the retry loop, so it no longer needs
+                // a backoff or a warn-once state
+                nextDownloadRetryAt.remove(task.id)
+                transientFailuresWarned.remove(task.id)
                 notifyUser(task, result)
                 updateStatus(task, result)
                 statusPersisted = true
@@ -138,9 +159,11 @@ class ConvertSourceFilePeriodicService(
             } catch (exception: FileDownloadException) {
                 // Only the retriable, still-in-window case comes through here: processTask
                 // maps both terminal cases (a rejected request, an exhausted retry window)
-                // to UnableFetchFile. The task keeps its ACTIVE status and the next poll
-                // retries it; processTask reported the first failure of this task at WARN
-                // already, the per-cycle decision stays at DEBUG
+                // to UnableFetchFile. The task keeps its ACTIVE status, paced by the backoff
+                // so it does not take a slot from the healthy tasks behind it; processTask
+                // reported the first failure of this task at WARN already, the per-cycle
+                // decision stays at DEBUG
+                nextDownloadRetryAt[task.id] = Instant.now().plus(downloadRetryBackOff)
                 logger.debug { "The task ${task.id} will be retried after a transient download failure" }
             } catch (exception: Exception) {
                 // The task keeps its ACTIVE status and the next poll retries it, like a failed
@@ -221,8 +244,8 @@ class ConvertSourceFilePeriodicService(
             throw ex
         }
         // A rejection of the request itself (a 404 for an expired file link), or a transient
-        // failure that outlived the retry window: final — FAILED and the user is asked to
-        // send the file again, instead of a task that keeps failing being retried forever
+        // failure that outlived the retry window: final — FAILED and the user is notified of
+        // the failure, instead of a task that keeps failing being retried forever
         if (ex.retryable) {
             logger.warn { "Giving up on the task ${task.id} after repeated transient download failures: ${ex.message}" }
         }

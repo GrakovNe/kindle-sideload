@@ -80,10 +80,10 @@ class FileDownloadService(
             }
         }
 
-        // DEBUG, not WARN: this loop runs once per task retry cycle and the log appender
-        // forwards every WARN to the superusers — the WARN-level decision belongs to the
-        // callers (the task queue reports a failing task once, the config upload handler
-        // reports once per upload)
+        // DEBUG, not WARN: this loop runs once per task retry cycle, and the log appender
+        // forwards everything at or above telegram.level (WARN in production) to the
+        // superusers — the WARN-level decision belongs to the callers (the task queue
+        // reports a failing task once, the config upload handler reports once per upload)
         logger.debug { "All $MAX_RETRY_ATTEMPTS attempts failed to download from remote. Last exception: ${maskTelegramToken(lastException?.toString())}" }
         throw FileDownloadException(retryable = true, failureMessage(link, MAX_RETRY_ATTEMPTS, lastException))
     }
