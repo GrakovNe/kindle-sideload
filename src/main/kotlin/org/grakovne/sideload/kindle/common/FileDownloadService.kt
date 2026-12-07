@@ -14,6 +14,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.util.Locale
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
@@ -22,11 +23,11 @@ class FileDownloadService(
     private val restTemplate: RestTemplate
 ) {
 
-    suspend fun download(link: String, fileName: String? = null): File = withRetry(link) {
-        tryDownload(link, fileName) ?: error("the download response carried no body")
+    suspend fun download(link: String, fileName: String? = null, taskId: UUID? = null): File = withRetry(link) {
+        tryDownload(link, fileName, taskId) ?: error("the download response carried no body")
     }
 
-    private fun tryDownload(link: String, fileName: String?): File? = restTemplate.execute(
+    private fun tryDownload(link: String, fileName: String?, taskId: UUID?): File? = restTemplate.execute(
         URI.create(link),
         HttpMethod.GET,
         null,
@@ -36,7 +37,7 @@ class FileDownloadService(
             val file = try {
                 when (fileName) {
                     null -> File.createTempFile(RandomStringUtils.randomAlphabetic(3), "_$name")
-                    else -> createSafeTempFile(fileName)
+                    else -> createSafeTempFile(fileName, taskId)
                 }
             } catch (ex: IOException) {
                 throw LocalDownloadException(ex)
@@ -129,25 +130,30 @@ class FileDownloadService(
     private fun failureMessage(link: String, attempts: Int, last: Throwable?): String =
         "Download of ${maskTelegramToken(link)} failed after $attempts attempt(s): ${maskTelegramToken(last?.toString())}"
 
-    fun createSafeTempFile(originalName: String?): File {
+    fun createSafeTempFile(originalName: String?, taskId: UUID? = null): File {
         val name = originalName?.trim().orEmpty().ifEmpty { "file" }
 
         val dot = name.lastIndexOf('.')
         val base = if (dot > 0) name.substring(0, dot) else name
         val ext = if (dot > 0) name.substring(dot).lowercase(Locale.ROOT) else ""
 
-        val safeName = Transliterator
+        val safeBase = Transliterator
             .getInstance("Any-Latin; Latin-ASCII")
             .transliterate(base)
             .lowercase(Locale.ROOT)
             .replace("[^a-z0-9]+".toRegex(), "_")
             .replace("_+".toRegex(), "_")
             .trim('_')
-            .ifEmpty { "file" } + ext
+            .ifEmpty { "file" }
+
+        val safeExt = ext
             .replace("[^a-z0-9.]".toRegex(), "")
             .replace("\\.+".toRegex(), ".")
 
-        return File(System.getProperty("java.io.tmpdir"), safeName)
+        // the task id keeps two tasks that carry the same file name out of each other's files
+        val unique = taskId?.let { "_${it.toString().replace("-", "")}" }.orEmpty()
+
+        return File(System.getProperty("java.io.tmpdir"), safeBase + unique + safeExt)
     }
 
     companion object {

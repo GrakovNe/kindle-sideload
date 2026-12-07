@@ -191,7 +191,7 @@ class AcceptanceScenarioTest {
         val output = tempOutput("ac1-output.azw3")
         prepareUserAndShelf(userId)
 
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(book) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(book) }
         whenever(converterService.convertAndCollect(userId, book))
             .thenReturn(Either.Right(ConversionResult("all good", "ac1-env", listOf(output))))
 
@@ -228,7 +228,7 @@ class AcceptanceScenarioTest {
         val output = tempOutput("ac2-book.epub")
         prepareUserAndShelf(userId)
 
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(book) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(book) }
         whenever(converterService.convertAndCollect(userId, book))
             .thenReturn(Either.Right(ConversionResult("Bypass conversion completed: ac2-book.epub", "ac2-env", listOf(output))))
 
@@ -251,7 +251,7 @@ class AcceptanceScenarioTest {
         userPreferencesService.updateAutomaticStk(userId, true)
         userPreferencesService.updateEmail(userId, "ac3@example.com")
 
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(book) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(book) }
         whenever(mailSendingService.sendFile(eq("ac3@example.com"), any<List<File>>()))
             .thenReturn(Either.Right(Unit))
         whenever(converterService.convertAndCollect(userId, book))

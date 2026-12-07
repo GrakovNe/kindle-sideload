@@ -89,7 +89,7 @@ class ConvertSourceFilePeriodicServiceTest {
     @Test
     fun `converts the downloaded file and marks the task as successful`() {
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenReturn(Either.Right(ConversionResult("all good", "env-1", listOf(downloaded))))
 
@@ -112,7 +112,7 @@ class ConvertSourceFilePeriodicServiceTest {
     @Test
     fun `marks the task as failed and reports the conversion error`() {
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenReturn(Either.Left(UnableConvertFile("boom", "env-1")))
 
@@ -135,7 +135,7 @@ class ConvertSourceFilePeriodicServiceTest {
     @Test
     fun `reports a fatal error with a dedicated message when the conversion throws`() {
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenThrow(IllegalStateException("unexpected"))
 
@@ -155,7 +155,7 @@ class ConvertSourceFilePeriodicServiceTest {
     fun `reports an unable to fetch error when the download is permanently rejected`() {
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
         runBlocking {
-            whenever(downloadService.download(any<String>(), any<String>()))
+            whenever(downloadService.download(any<String>(), any<String>(), any()))
                 .thenThrow(FileDownloadException(retryable = false, message = "404 for an expired file link"))
         }
 
@@ -177,7 +177,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val task = task()
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
         runBlocking {
-            whenever(downloadService.download(any<String>(), any<String>()))
+            whenever(downloadService.download(any<String>(), any<String>(), any()))
                 .thenThrow(FileDownloadException(retryable = true, message = "Remote host terminated the handshake"))
         }
 
@@ -194,7 +194,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val task = task().copy(createdAt = Instant.now().minus(Duration.ofHours(2)))
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
         runBlocking {
-            whenever(downloadService.download(any<String>(), any<String>()))
+            whenever(downloadService.download(any<String>(), any<String>(), any()))
                 .thenThrow(FileDownloadException(retryable = true, message = "the connection keeps dropping"))
         }
 
@@ -216,7 +216,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val task = task()
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
         runBlocking {
-            whenever(downloadService.download(any<String>(), any<String>()))
+            whenever(downloadService.download(any<String>(), any<String>(), any()))
                 .thenThrow(FileDownloadException(retryable = true, message = "the connection keeps dropping"))
         }
 
@@ -255,9 +255,9 @@ class ConvertSourceFilePeriodicServiceTest {
         val healthy = task("https://example.com/healthy.fb2")
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(failing, healthy))
         runBlocking {
-            whenever(downloadService.download(eq(failing.sourceFileUrl), any<String>()))
+            whenever(downloadService.download(eq(failing.sourceFileUrl), any<String>(), any()))
                 .thenThrow(FileDownloadException(retryable = true, message = "the connection keeps dropping"))
-            whenever(downloadService.download(eq(healthy.sourceFileUrl), any<String>())).thenReturn(downloaded)
+            whenever(downloadService.download(eq(healthy.sourceFileUrl), any<String>(), any())).thenReturn(downloaded)
         }
         whenever(converterService.convertAndCollect(any<String>(), any<File>()))
             .thenReturn(Either.Right(ConversionResult("all good", "env-1", listOf(downloaded))))
@@ -279,7 +279,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val task = task()
         whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task))
         runBlocking {
-            whenever(downloadService.download(any<String>(), any<String>()))
+            whenever(downloadService.download(any<String>(), any<String>(), any()))
                 .thenThrow(CancellationException("the scope was cancelled"))
         }
 
@@ -329,13 +329,13 @@ class ConvertSourceFilePeriodicServiceTest {
             .thenReturn(listOf(first, second))
 
         runBlocking {
-            whenever(downloadService.download(eq(first.sourceFileUrl), any<String>())).thenAnswer {
+            whenever(downloadService.download(eq(first.sourceFileUrl), any<String>(), any())).thenAnswer {
                 firstDownloads.incrementAndGet()
                 firstStarted.countDown()
                 releaseFirst.await(AWAIT_SECONDS, TimeUnit.SECONDS)
                 firstFile
             }
-            whenever(downloadService.download(eq(second.sourceFileUrl), any<String>())).thenAnswer {
+            whenever(downloadService.download(eq(second.sourceFileUrl), any<String>(), any())).thenAnswer {
                 secondStarted.countDown()
                 secondFile
             }
@@ -376,7 +376,7 @@ class ConvertSourceFilePeriodicServiceTest {
         val limitReached = CountDownLatch(limit)
         val release = CountDownLatch(1)
 
-        runBlocking { whenever(downloadService.download(any<String>(), any<String>())).thenReturn(downloaded) }
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
         whenever(converterService.convertAndCollect(any<String>(), any<File>())).thenAnswer {
             val current = running.incrementAndGet()
             maxObserved.accumulateAndGet(current) { a, b -> maxOf(a, b) }

@@ -30,12 +30,14 @@ import java.net.ServerSocket
 import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpConnectTimeoutException
+import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -362,6 +364,35 @@ class FileDownloadServiceTest {
     }
 
     @Test
+    fun `two tasks downloading the same file name get separate files`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            attempts++
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("task $attempts content".toByteArray()))
+        }
+
+        val first = sut.download("https://example.com/a.fb2", "book.fb2", UUID.randomUUID())
+        val second = sut.download("https://example.com/a.fb2", "book.fb2", UUID.randomUUID())
+
+        assertNotEquals(first.path, second.path, "two tasks must not write into one file")
+        assertEquals("task 1 content", first.readText())
+        assertEquals("task 2 content", second.readText())
+        assertTrue(first.delete())
+        assertTrue(second.delete())
+    }
+
+    @Test
     fun `deletes the partial file when the connection drops mid-stream`() = runTest {
         // every read entry point drops after the first bytes, whichever one the copy uses
         var delivered = false
@@ -574,6 +605,32 @@ class FileDownloadServiceTest {
             assertFileName("file", null)
             assertFileName("file", "   ")
             assertFileName("report", "report")
+        }
+
+        @Test
+        fun `appends the task id between the name and the extension`() {
+            val taskId = UUID.randomUUID()
+
+            val file = sut.createSafeTempFile("my-file.EPUB", taskId)
+
+            assertEquals(File(tmpDir, "my_file_${taskId.toString().replace("-", "")}.epub"), file)
+        }
+
+        @Test
+        fun `keeps two tasks that carry the same file name apart`() {
+            val first = sut.createSafeTempFile("book.fb2", UUID.randomUUID())
+            val second = sut.createSafeTempFile("book.fb2", UUID.randomUUID())
+
+            assertNotEquals(first.path, second.path)
+            assertTrue(first.name.endsWith(".fb2"))
+            assertTrue(second.name.endsWith(".fb2"))
+        }
+
+        @Test
+        fun `keeps the path stable for retries of the same task`() {
+            val taskId = UUID.randomUUID()
+
+            assertEquals(sut.createSafeTempFile("book.fb2", taskId), sut.createSafeTempFile("book.fb2", taskId))
         }
 
         @Test

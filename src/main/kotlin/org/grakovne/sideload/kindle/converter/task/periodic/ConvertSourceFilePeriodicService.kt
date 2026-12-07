@@ -162,7 +162,7 @@ class ConvertSourceFilePeriodicService(
     private suspend fun processTask(task: ConvertationTask): Either<ConvertationError, ConversionResult> = try {
         converterService.convertAndCollect(
             task.userId,
-            downloadService.download(task.sourceFileUrl, fileName = task.fileName)
+            downloadService.download(task.sourceFileUrl, fileName = task.fileName, taskId = task.id)
         )
     } catch (ex: CancellationException) {
         // a cancellation is not a conversion failure: the task must stay retryable, not FAILED
