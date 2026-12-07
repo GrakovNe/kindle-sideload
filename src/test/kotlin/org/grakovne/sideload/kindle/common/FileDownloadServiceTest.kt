@@ -386,10 +386,12 @@ class FileDownloadServiceTest {
         val second = sut.download("https://example.com/a.fb2", "book.fb2", UUID.randomUUID())
 
         assertNotEquals(first.path, second.path, "two tasks must not write into one file")
+        assertEquals("book.fb2", first.name, "the file name reaches the user and must stay clean")
+        assertEquals("book.fb2", second.name, "the file name reaches the user and must stay clean")
         assertEquals("task 1 content", first.readText())
         assertEquals("task 2 content", second.readText())
-        assertTrue(first.delete())
-        assertTrue(second.delete())
+        assertTrue(first.delete() && first.parentFile.delete())
+        assertTrue(second.delete() && second.parentFile.delete())
     }
 
     @Test
@@ -608,12 +610,12 @@ class FileDownloadServiceTest {
         }
 
         @Test
-        fun `appends the task id between the name and the extension`() {
+        fun `puts the task id into the folder and keeps the file name clean`() {
             val taskId = UUID.randomUUID()
 
             val file = sut.createSafeTempFile("my-file.EPUB", taskId)
 
-            assertEquals(File(tmpDir, "my_file_${taskId.toString().replace("-", "")}.epub"), file)
+            assertEquals(File(File(tmpDir, "task_${taskId.toString().replace("-", "")}"), "my_file.epub"), file)
         }
 
         @Test
@@ -622,8 +624,8 @@ class FileDownloadServiceTest {
             val second = sut.createSafeTempFile("book.fb2", UUID.randomUUID())
 
             assertNotEquals(first.path, second.path)
-            assertTrue(first.name.endsWith(".fb2"))
-            assertTrue(second.name.endsWith(".fb2"))
+            assertEquals("book.fb2", first.name)
+            assertEquals("book.fb2", second.name)
         }
 
         @Test
