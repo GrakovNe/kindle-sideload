@@ -7,12 +7,17 @@ import org.apache.commons.lang3.RandomStringUtils
 import org.springframework.http.HttpMethod
 import org.springframework.stereotype.Service
 import org.springframework.util.StreamUtils
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
+import java.io.EOFException
 import java.io.File
-import java.io.FileOutputStream
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.Locale
+import javax.net.ssl.SSLException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
@@ -39,7 +44,13 @@ class FileDownloadService(
 
             logger.debug { "Created empty temporary file: ${file.absoluteFile}" }
 
-            StreamUtils.copy(it.body, FileOutputStream(file))
+            val body = it.body
+            try {
+                file.outputStream().use { out -> StreamUtils.copy(body, out) }
+            } catch (ex: Exception) {
+                runCatching { file.delete() }
+                throw ex
+            }
             logger.debug { "Content from ${maskTelegramToken(link)} successfully downloaded to ${file.absoluteFile}" }
 
             file
@@ -77,9 +88,28 @@ class FileDownloadService(
         throw FileDownloadException(retryable = true, failureMessage(link, MAX_RETRY_ATTEMPTS, lastException))
     }
 
+    // Spring wraps every IOException from the extractor — network and local alike — into a
+    // ResourceAccessException, so transience is decided by the cause, not by the wrapper
     private fun Throwable.isTransient(): Boolean = when (this) {
-        is RestClientResponseException -> !statusCode.is4xxClientError || statusCode.value() == TOO_MANY_REQUESTS
-        else -> true
+        is RestClientResponseException ->
+            statusCode.is5xxServerError || statusCode.value() == TOO_MANY_REQUESTS || statusCode.value() == REQUEST_TIMEOUT
+
+        is ResourceAccessException -> hasNetworkCause()
+
+        else -> false
+    }
+
+    private fun Throwable.hasNetworkCause(): Boolean {
+        var cause: Throwable? = cause
+        while (cause != null) {
+            if (cause is SocketException || cause is SocketTimeoutException || cause is SSLException ||
+                cause is UnknownHostException || cause is EOFException
+            ) {
+                return true
+            }
+            cause = cause.cause
+        }
+        return false
     }
 
     private fun backoffMillis(attempt: Int): Long {
@@ -118,5 +148,6 @@ class FileDownloadService(
         private const val BACKOFF_JITTER_FLOOR = 0.75
         private const val BACKOFF_JITTER_SPAN = 0.5
         private const val TOO_MANY_REQUESTS = 429
+        private const val REQUEST_TIMEOUT = 408
     }
 }

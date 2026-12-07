@@ -24,7 +24,10 @@ import org.springframework.web.client.ResponseExtractor
 import org.springframework.web.client.RestTemplate
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.OutputStream
 import java.net.ServerSocket
+import java.net.SocketException
 import java.net.URI
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -99,7 +102,7 @@ class FileDownloadServiceTest {
             )
         ).thenAnswer { invocation ->
             attempts++
-            if (attempts < 2) throw ResourceAccessException("network is down")
+            if (attempts < 2) throw ResourceAccessException("network is down", SocketException("connection reset"))
             @Suppress("UNCHECKED_CAST")
             val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
             @Suppress("UNCHECKED_CAST")
@@ -127,7 +130,7 @@ class FileDownloadServiceTest {
             )
         ).thenAnswer {
             attempts++
-            throw ResourceAccessException("always down")
+            throw ResourceAccessException("always down", SocketException("connection reset"))
         }
 
         val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.txt", "a.txt") }
@@ -235,6 +238,101 @@ class FileDownloadServiceTest {
     }
 
     @Test
+    fun `retries when the server answers 408`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            attempts++
+            if (attempts < 3) throw HttpClientErrorException(HttpStatusCode.valueOf(408), "Request Timeout")
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("recovered".toByteArray()))
+        }
+
+        val result = sut.download("https://example.com/a.txt", "a.txt")
+
+        assertEquals(3, attempts, "a 408 is a transient failure and must be retried")
+        assertNotNull(result)
+        assertEquals("recovered", result.readText())
+        assertTrue(result.delete())
+    }
+
+    @Test
+    fun `does not retry a malformed url`() = runTest {
+        val exception = assertFailsWith<FileDownloadException> { sut.download("https://exa mple.com/%zz", "a.txt") }
+
+        assertFalse(exception.retryable, "a malformed url will not become valid with a retry")
+    }
+
+    @Test
+    fun `does not retry a local failure the template merely wrapped`() = runTest {
+        var attempts = 0
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer {
+            attempts++
+            throw ResourceAccessException("I/O error", FileNotFoundException("No space left on device"))
+        }
+
+        val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.txt", "a.txt") }
+
+        assertFalse(exception.retryable, "a full disk or a missing permission will not heal with a retry")
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun `deletes the partial file when the connection drops mid-stream`() = runTest {
+        // ByteArrayInputStream.transferTo copies its buffer without touching read(),
+        // so the drop is simulated at transferTo itself
+        val brokenBody = object : ByteArrayInputStream("partially downloaded bytes".toByteArray()) {
+            override fun transferTo(out: OutputStream): Long {
+                out.write("partial".toByteArray())
+                throw SocketException("connection reset")
+            }
+        }
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            val response: ClientHttpResponse = mock()
+            whenever(response.body).thenReturn(brokenBody)
+            try {
+                (extractor as ResponseExtractor<File>).extractData(response)
+            } catch (ex: SocketException) {
+                // RestTemplate wraps every IOException from the extractor, so mimic the production shape
+                throw ResourceAccessException("I/O error while extracting the response", ex)
+            }
+        }
+
+        val fileName = "partial_" + (System.nanoTime() % 1_000_000) + ".fb2"
+        val partial = sut.createSafeTempFile(fileName)
+
+        val exception = assertFailsWith<FileDownloadException> { sut.download("https://example.com/a.fb2", fileName) }
+
+        assertTrue(exception.retryable)
+        assertFalse(partial.exists(), "a half-downloaded file must not be left behind")
+    }
+
+    @Test
     fun `an exhausted download keeps every failure at DEBUG and never warns`() = runTest {
         whenever(
             restTemplate.execute(
@@ -243,7 +341,7 @@ class FileDownloadServiceTest {
                 isNull(),
                 any<ResponseExtractor<*>>()
             )
-        ).thenThrow(ResourceAccessException("always down"))
+        ).thenThrow(ResourceAccessException("always down", SocketException("connection reset")))
 
         val events = captureLogEvents { runCatching { sut.download("https://example.com/a.txt", "a.txt") } }
 
