@@ -66,7 +66,10 @@ class FileDownloadService(
             } catch (ex: Exception) {
                 if (!ex.isTransient()) {
                     // the server answered the request itself (a 404 for an expired file link):
-                    // retrying the same request cannot change the answer
+                    // retrying the same request cannot change the answer. Unlike the exhaustion
+                    // log below, this one stays at WARN: a permanent failure ends the task
+                    // immediately, so it fires once per download and never cycles — and in the
+                    // task path it is the only log carrying the rejection reason
                     logger.warn { "Download of ${maskTelegramToken(link)} rejected permanently: ${maskTelegramToken(ex.message)}" }
                     throw FileDownloadException(retryable = false, failureMessage(link, attempt + 1, ex))
                 }
