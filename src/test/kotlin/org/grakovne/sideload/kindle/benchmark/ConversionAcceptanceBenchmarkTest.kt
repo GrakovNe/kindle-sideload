@@ -337,7 +337,7 @@ class ConversionAcceptanceBenchmarkTest {
 
     private fun mockDownload(booksDir: File) {
         runBlocking {
-            whenever(downloadService.download(any<String>(), any<String>())).thenAnswer { invocation ->
+            whenever(downloadService.download(any<String>(), any<String>(), any())).thenAnswer { invocation ->
                 val url = invocation.getArgument<String>(0)
                 val sample = samples.first { url.contains("/${it.key}.fb2") }
                 File(booksDir, sample.fileName)

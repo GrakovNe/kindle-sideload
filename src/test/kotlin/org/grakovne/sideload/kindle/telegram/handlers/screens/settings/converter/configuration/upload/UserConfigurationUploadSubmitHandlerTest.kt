@@ -38,7 +38,9 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.client.ClientHttpResponse
+import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.ResponseExtractor
 import org.springframework.web.client.RestTemplate
 import java.io.ByteArrayInputStream
@@ -60,9 +62,7 @@ class UserConfigurationUploadSubmitHandlerTest {
     private val stateService: UserActivityStateService = mock()
     private val properties = FileUploadProperties().apply { maxSize = 100 }
 
-    // The real [FileDownloadService] drives the production download path against the
-    // mocked [RestTemplate]; [FileDownloadService] itself is final and its suspend
-    // `download` cannot be stubbed with the mockito-kotlin setup used in this project.
+    // FileDownloadService is final: its suspend download cannot be stubbed with mockito-kotlin
     private val fileDownloadService = FileDownloadService(restTemplate)
 
     private val handler = UserConfigurationUploadSubmitHandler(
@@ -114,8 +114,8 @@ class UserConfigurationUploadSubmitHandlerTest {
     }
 
     @Test
-    fun `reports the internal error when the download yields no file`() {
-        bindDownload(file = null)
+    fun `reports the internal error when the download fails`() {
+        bindDownloadFailure(HttpClientErrorException(HttpStatusCode.valueOf(404), "Not Found"))
         prepareState()
         val document = documentWithSize(50)
         val message = messageWith(document)
@@ -198,15 +198,7 @@ class UserConfigurationUploadSubmitHandlerTest {
         verify(stateService, never()).setCurrentState(any(), any())
     }
 
-    /**
-     * Stubs [RestTemplate.execute] to route the production extractor of
-     * [FileDownloadService.download]: a non-null [file] body is downloaded into a real
-     * temporary file, a null body makes `download` return null immediately (no retry
-     * delays). The `RequestCallback` is a literal `null` in production, so it is matched
-     * with `isNull()`; the trailing vararg is intentionally left unmatched, which makes
-     * Mockito accept the (empty) vararg.
-     */
-    private fun bindDownload(file: ByteArray?) {
+    private fun bindDownload(file: ByteArray) {
         whenever(
             restTemplate.execute(
                 any<URI>(),
@@ -215,7 +207,6 @@ class UserConfigurationUploadSubmitHandlerTest {
                 any<ResponseExtractor<*>>()
             )
         ).thenAnswer { invocation ->
-            if (file == null) return@thenAnswer null
             @Suppress("UNCHECKED_CAST")
             val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
             val body: ClientHttpResponse = mock()
@@ -224,6 +215,17 @@ class UserConfigurationUploadSubmitHandlerTest {
             downloadedFile = result
             result
         }
+    }
+
+    private fun bindDownloadFailure(error: Throwable) {
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenThrow(error)
     }
 
     private fun prepareState() {
