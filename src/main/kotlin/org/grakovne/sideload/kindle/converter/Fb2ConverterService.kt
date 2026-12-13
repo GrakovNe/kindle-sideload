@@ -129,12 +129,12 @@ class Fb2ConverterService(
     ): String {
         val path = binaryProvider.provideBinaryConverter().absolutePath
         val configurationKey = if (useConfiguration) {
-            environment.fetchConfigurationFileName()?.let { "-c $it" } ?: ""
+            environment.fetchConfigurationFileName()?.let { "-c ${shellQuote(it)}" } ?: ""
         } else {
             ""
         }
 
-        return "$path $configurationKey convert --to ${userPreferences.outputFormat.converterFormat} ${binaryProperties.converterParameters} ${inputFile.name}"
+        return "$path $configurationKey convert --to ${userPreferences.outputFormat.converterFormat} ${binaryProperties.converterParameters} ${shellQuote(inputFile.name)}"
             .also { logger.debug { "Shell command build: $it" } }
     }
 
@@ -183,6 +183,9 @@ class Fb2ConverterService(
 
     companion object {
         private val logger = KotlinLogging.logger { }
+
+        // sender-controlled file names reach a `bash -c` string, so they must be single-quote escaped
+        internal fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
         // the superusers receive the log lines as they are: one readable reason instead of the whole converter output
         internal fun summarizeConverterOutput(output: String): String {

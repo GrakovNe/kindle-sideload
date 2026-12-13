@@ -188,7 +188,7 @@ class Fb2ConverterServiceTest {
         verify(cliRunner).runCli(
             "/bin/bash",
             "-c",
-            "${File(environment, "fbc").absolutePath} -c configuration.toml convert --to azw8 --verbose book.fb2",
+            "${File(environment, "fbc").absolutePath} -c 'configuration.toml' convert --to azw8 --verbose 'book.fb2'",
             environment
         )
     }
@@ -207,9 +207,30 @@ class Fb2ConverterServiceTest {
         verify(cliRunner).runCli(
             "/bin/bash",
             "-c",
-            "${File(environment, "fbc").absolutePath}  convert --to azw8 --verbose book.fb2",
+            "${File(environment, "fbc").absolutePath}  convert --to azw8 --verbose 'book.fb2'",
             environment
         )
+    }
+
+    @Test
+    fun `quotes the book file name so shell metacharacters are not interpreted`() {
+        whenever(validationService.validate(any<File>())).thenReturn(Either.Right(Unit))
+        whenever(cliRunner.runCli(any<String>(), any<String>(), any<String>(), any<File>()))
+            .thenReturn(Either.Right("log"))
+
+        sut.convertAndCollect("user-1", book("x; touch pwned #.fb2"))
+
+        val commands = argumentCaptor<String>()
+        verify(cliRunner).runCli(eq("/bin/bash"), eq("-c"), commands.capture(), eq(environment))
+        assertTrue(commands.firstValue.contains("'x; touch pwned #.fb2'"))
+    }
+
+    @Test
+    fun `shell quote wraps the value in single quotes and escapes an embedded single quote`() {
+        assertEquals("'book.fb2'", Fb2ConverterService.shellQuote("book.fb2"))
+        assertEquals("'The Hobbit.fb2'", Fb2ConverterService.shellQuote("The Hobbit.fb2"))
+        assertEquals("'x; id #.fb2'", Fb2ConverterService.shellQuote("x; id #.fb2"))
+        assertEquals("'it'\\''s.fb2'", Fb2ConverterService.shellQuote("it's.fb2"))
     }
 
     @Test
@@ -235,8 +256,8 @@ class Fb2ConverterServiceTest {
 
         val commands = argumentCaptor<String>()
         verify(cliRunner, times(2)).runCli(eq("/bin/bash"), eq("-c"), commands.capture(), eq(environment))
-        assertTrue(commands.allValues[0].contains("-c configuration.toml"))
-        assertFalse(commands.allValues[1].contains("-c configuration.toml"))
+        assertTrue(commands.allValues[0].contains("-c 'configuration.toml'"))
+        assertFalse(commands.allValues[1].contains("-c 'configuration.toml'"))
     }
 
     @Test
