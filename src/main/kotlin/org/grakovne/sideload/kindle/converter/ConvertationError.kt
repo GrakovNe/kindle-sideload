@@ -15,3 +15,7 @@ data class UnableConvertFile(
     override val details: String,
     override val environmentId: String,
 ) : ConvertationError(details, environmentId)
+
+data class UnableUnpackFile(
+    override val details: String
+) : ConvertationError(details, null)

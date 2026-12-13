@@ -83,6 +83,7 @@ class ConvertSourceFilePeriodicServiceRaceTest : TestDatabase() {
             Either.Left(FatalError("mocked conversion"))
         }
         runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(File("book.fb2")) }
+        whenever(preprocessingService.preprocess(any())).thenAnswer { it.arguments[0] }
 
         // the second worker is what a second application instance sees: the same database, its
         // own in-memory state. It must not pick up the task the first worker is converting.

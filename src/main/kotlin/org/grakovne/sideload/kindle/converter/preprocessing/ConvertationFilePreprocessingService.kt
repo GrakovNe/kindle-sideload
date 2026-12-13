@@ -1,79 +1,59 @@
 package org.grakovne.sideload.kindle.converter.preprocessing
 
 import mu.KotlinLogging
-import org.grakovne.sideload.kindle.common.ZipArchiveService
 import org.springframework.stereotype.Service
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.UUID
+import java.io.IOException
 import java.util.zip.ZipFile
 
-// Applies the rules to a downloaded book in sequence; a broken rule is logged and skipped, never fails the book.
+// Normalizes the downloaded book to the single FB2 file the converter consumes and applies the rules
+// to it: unpacking is a hard requirement of the input, rule failures are logged and skipped
 @Service
 class ConvertationFilePreprocessingService(
-    private val rules: List<ConvertationFilePreprocessingRule>,
-    private val zipArchiveService: ZipArchiveService
+    private val rules: List<ConvertationFilePreprocessingRule>
 ) {
 
-    fun preprocess(file: File) {
-        runCatching {
-            when {
-                file.isZipArchive() -> preprocessArchive(file)
-                else -> preprocessFiles(listOf(file))
+    fun preprocess(file: File): File {
+        val source = if (file.isZipArchive()) unpackSingleBook(file) else file
+
+        applyRules(source)
+
+        return source
+    }
+
+    // an fb2 zip is a compression wrapper around one file: anything else is the sender's problem
+    private fun unpackSingleBook(file: File): File = try {
+        ZipFile(file).use { zip ->
+            val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+            val entry = entries.singleOrNull()
+
+            if (entry == null || !entry.name.isFb2Name()) {
+                throw ConvertationFileUnpackException("The archive must contain a single fb2 file")
             }
-        }.onFailure {
-            logger.warn("Preprocessing of ${file.name} failed, the book goes to the converter as is", it)
-        }
-    }
 
-    private fun preprocessArchive(file: File) {
-        if (hasUnsafeEntryNames(file)) {
-            logger.warn("Archive ${file.name} carries entry names escaping the extraction folder, it goes to the converter as is")
-            return
-        }
-
-        val workDir = Files.createTempDirectory("preprocessing").toFile()
-
-        try {
-            zipArchiveService.unpack(file, workDir)
-
-            if (preprocessFiles(workDir.walkTopDown().filter { it.isFile }.toList())) {
-                repack(workDir, file)
+            val book = File(file.parentFile, entry.name.basename())
+            zip.getInputStream(entry).use { input ->
+                book.outputStream().buffered().use { output -> input.copyTo(output) }
             }
-        } finally {
-            workDir.deleteRecursively()
+
+            book
         }
+    } catch (exception: IOException) {
+        throw ConvertationFileUnpackException("The archive is corrupted or unreadable", exception)
     }
 
-    // the archives come from the bot users: an entry like ../../x.fb2 must not escape the extraction folder
-    private fun hasUnsafeEntryNames(file: File): Boolean = ZipFile(file).use { zip ->
-        zip.entries().asSequence().any { isUnsafeEntryName(it.name) }
-    }
-
-    private fun isUnsafeEntryName(name: String): Boolean =
-        name.split("/", "\\").any { it == ".." } || name.startsWith("/") || name.startsWith("\\")
-
-    private fun preprocessFiles(files: List<File>): Boolean {
-        var changed = false
+    private fun applyRules(file: File) {
         var failures = 0
 
-        files.forEach { file ->
-            rules.forEach { rule ->
-                val outcome = applyRule(rule, file, failures == 0)
-                when (outcome) {
-                    RuleOutcome.APPLIED -> changed = true
-                    RuleOutcome.FAILED -> failures++
-                    RuleOutcome.SKIPPED -> Unit
-                }
+        rules.forEach { rule ->
+            if (applyRule(rule, file, failures == 0) == RuleOutcome.FAILED) {
+                failures++
             }
         }
 
         if (failures > 0) {
-            logger.warn("A preprocessing rule failed $failures time(s), the files go to the converter as is")
+            logger.warn("A preprocessing rule failed $failures time(s) on ${file.name}, the file goes to the converter as is")
         }
-
-        return changed
     }
 
     // only the first failure is a WARN: per-file warnings would flood the admin log channel, the rest stay in the DEBUG log
@@ -97,18 +77,11 @@ class ConvertationFilePreprocessingService(
 
     private enum class RuleOutcome { APPLIED, SKIPPED, FAILED }
 
-    private fun repack(content: File, archive: File) {
-        val packed = File(archive.parentFile, "${archive.name}.${UUID.randomUUID()}.tmp")
-
-        try {
-            zipArchiveService.pack(content, packed)
-            Files.move(packed.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            packed.delete()
-        }
-    }
-
     private fun File.isZipArchive() = extension.equals("zip", ignoreCase = true)
+
+    private fun String.isFb2Name() = File(this).extension.equals("fb2", ignoreCase = true)
+
+    private fun String.basename() = substringAfterLast('/').substringAfterLast('\\')
 
     companion object {
         private val logger = KotlinLogging.logger { }
