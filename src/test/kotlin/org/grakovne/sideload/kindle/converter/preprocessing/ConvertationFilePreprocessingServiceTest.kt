@@ -101,6 +101,17 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `extracts the single fb2 with control characters stripped from the entry name`() {
+        val archive = archive("books.zip", "x\ny.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        val book = sut.preprocess(archive)
+
+        assertEquals("x_y.fb2", book.name)
+        assertTrue(book.readText().startsWith("<?xml"))
+    }
+
+    @Test
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
