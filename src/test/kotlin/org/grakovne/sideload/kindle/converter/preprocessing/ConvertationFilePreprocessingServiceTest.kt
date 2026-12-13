@@ -4,11 +4,13 @@ import org.grakovne.sideload.kindle.common.ZipArchiveService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ConvertationFilePreprocessingServiceTest {
@@ -115,6 +117,40 @@ class ConvertationFilePreprocessingServiceTest {
         assertContentEquals(before, archive.readBytes())
     }
 
+    @Test
+    fun `fixes only the applicable file inside a nested archive and keeps the layout`() {
+        val archive = archive("books.zip", "covers/inner.fb2" to fb2Body(), "readme.txt" to "not a book")
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+
+        assertTrue(readArchiveEntry(archive, "covers/inner.fb2").startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"))
+        assertEquals("not a book", readArchiveEntry(archive, "readme.txt"))
+    }
+
+    @Test
+    fun `does not let an archive symlink entry reach outside the extraction folder`() {
+        val archive = File(tempDir, "books.zip").apply { writeBytes(symlinkArchiveBytes) }
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+
+        // the symlink entry is dropped on extraction, the plain file inside the same archive is still fixed
+        assertTrue(readArchiveEntry(archive, "good.fb2").startsWith("<?xml"))
+        assertFalse(entryNames(archive).contains("leak"))
+    }
+
+    @Test
+    fun `does not overwrite an archive entry matching the rule temporary file name`() {
+        val archive = archive("books.zip", "a.fb2" to fb2Body(), "a.fb2.preprocessing" to "keep me")
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+
+        assertTrue(readArchiveEntry(archive, "a.fb2").startsWith("<?xml"))
+        assertEquals("keep me", readArchiveEntry(archive, "a.fb2.preprocessing"))
+    }
+
     private fun service(vararg rules: ConvertationFilePreprocessingRule) =
         ConvertationFilePreprocessingService(rules.toList(), zipArchiveService)
 
@@ -147,7 +183,16 @@ class ConvertationFilePreprocessingServiceTest {
         zip.getInputStream(zip.getEntry(entryName)).readBytes().toString(Charsets.UTF_8)
     }
 
+    private fun entryNames(archive: File): List<String> = ZipFile(archive).use { zip ->
+        zip.entries().asSequence().map { it.name }.toList()
+    }
+
     private fun fb2Body() = """<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
  <body><section><p>Текст</p></section></body>
 </FictionBook>"""
+
+    // a zip made with `zip -y`: a plain good.fb2 entry and a "leak" entry stored as a unix symbolic link to good.fb2
+    private val symlinkArchiveBytes = Base64.getDecoder().decode(
+        "UEsDBBQAAAAIADBcjV3ez2wTYgAAAHwAAAAIABwAZ29vZC5mYjJVVAkAA4yCHmuMgh5rdXgLAAEE6AMAAAToAwAAs3HLTC7JzM9zys/PVqjIzckrtlXKKCkpsNLXLy8v10svykwqLU4t0isq1QfK6qdBVCcBVesb6Rko2XEp2CTlp1Ta2RSngmXsbArsSlKLS2z0C+xs9OGC+mBFXDb6SNbZAQBQSwMECgAAAAAAMFyNXf8RScQIAAAACAAAAAQAHABsZWFrVVQJAAOMgh5rjIIea3V4CwABBOgDAAAE6AMAAGdvb2QuZmIyUEsBAh4DFAAAAAgAMFyNXd7PbBNiAAAAfAAAAAgAGAAAAAAAAQAAAKSBAAAAAGdvb2QuZmIyVVQFAAOMgh5rdXgLAAEE6AMAAAToAwAAUEsBAh4DCgAAAAAAMFyNXf8RScQIAAAACAAAAAQAGAAAAAAAAAAAAP+hpAAAAGxlYWtVVAUAA4yCHmt1eAsAAQToAwAABOgDAABQSwUGAAAAAAIAAgCYAAAA6gAAAAAA"
+    )
 }

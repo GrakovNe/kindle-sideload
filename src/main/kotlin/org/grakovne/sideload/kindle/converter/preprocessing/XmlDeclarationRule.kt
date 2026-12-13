@@ -23,7 +23,7 @@ class XmlDeclarationRule : ConvertationFilePreprocessingRule {
             DECLARATION + content
         }
 
-        val temporary = File(file.parentFile, "${file.name}.$TEMPORARY_SUFFIX")
+        val temporary = Files.createTempFile(file.parentFile.toPath(), file.name, ".$TEMPORARY_SUFFIX").toFile()
         temporary.writeBytes(updated)
         Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
