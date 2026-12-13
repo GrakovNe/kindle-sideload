@@ -51,16 +51,19 @@ class XmlDeclarationRule : ConvertationFilePreprocessingRule {
 
     // streams the file through a reader so a big book never lands in the heap whole
     private fun isUTF8(file: File): Boolean = runCatching {
-        val reader = InputStreamReader(
-            file.inputStream().buffered(),
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-        )
         val chars = CharArray(CHUNK_SIZE)
 
-        while (reader.read(chars) != -1) {
-            // the decoded text is not needed, only the validation
+        file.inputStream().buffered().use { stream ->
+            val reader = InputStreamReader(
+                stream,
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+            )
+
+            while (reader.read(chars) != -1) {
+                // the decoded text is not needed, only the validation
+            }
         }
     }.isSuccess
 

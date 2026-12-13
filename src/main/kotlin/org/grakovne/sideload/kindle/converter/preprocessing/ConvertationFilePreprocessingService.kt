@@ -56,29 +56,46 @@ class ConvertationFilePreprocessingService(
 
     private fun preprocessFiles(files: List<File>): Boolean {
         var changed = false
+        var failures = 0
 
         files.forEach { file ->
             rules.forEach { rule ->
-                if (applyRule(rule, file)) {
-                    changed = true
+                val outcome = applyRule(rule, file, failures == 0)
+                when (outcome) {
+                    RuleOutcome.APPLIED -> changed = true
+                    RuleOutcome.FAILED -> failures++
+                    RuleOutcome.SKIPPED -> Unit
                 }
             }
+        }
+
+        if (failures > 0) {
+            logger.warn("A preprocessing rule failed $failures time(s), the files go to the converter as is")
         }
 
         return changed
     }
 
-    private fun applyRule(rule: ConvertationFilePreprocessingRule, file: File): Boolean = runCatching {
+    // only the first failure is a WARN: per-file warnings would flood the admin log channel, the rest stay in the DEBUG log
+    private fun applyRule(rule: ConvertationFilePreprocessingRule, file: File, logFailure: Boolean): RuleOutcome = try {
         if (rule.isApplicable(file)) {
             rule.apply(file)
             logger.info { "Preprocessing rule ${rule.javaClass.simpleName} applied to ${file.name}" }
-            true
+            RuleOutcome.APPLIED
         } else {
-            false
+            RuleOutcome.SKIPPED
         }
-    }.onFailure {
-        logger.warn("Preprocessing rule ${rule.javaClass.simpleName} failed on ${file.name}, the rule is skipped", it)
-    }.getOrDefault(false)
+    } catch (exception: Exception) {
+        if (logFailure) {
+            logger.warn("Preprocessing rule ${rule.javaClass.simpleName} failed on ${file.name}, the rule is skipped", exception)
+        } else {
+            logger.debug("Preprocessing rule ${rule.javaClass.simpleName} failed on ${file.name}, the rule is skipped", exception)
+        }
+
+        RuleOutcome.FAILED
+    }
+
+    private enum class RuleOutcome { APPLIED, SKIPPED, FAILED }
 
     private fun repack(content: File, archive: File) {
         val packed = File(archive.parentFile, "${archive.name}.${UUID.randomUUID()}.tmp")
