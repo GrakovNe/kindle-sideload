@@ -36,7 +36,13 @@ class FileDownloadService(
 
             val file = try {
                 when (fileName) {
-                    null -> File.createTempFile(RandomStringUtils.randomAlphabetic(3), "_$name")
+                    null -> {
+                        // legacy fileName-less tasks: extraction writes a sender-controlled name beside the download, a shared tmpdir would collide
+                        val dir = taskDirectory(taskId)
+                        dir.mkdirs()
+                        File.createTempFile(RandomStringUtils.randomAlphabetic(3), "_$name", dir)
+                    }
+
                     else -> createSafeTempFile(fileName, taskId).also { file -> file.parentFile.mkdirs() }
                 }
             } catch (ex: IOException) {
@@ -151,10 +157,12 @@ class FileDownloadService(
             .replace("\\.+".toRegex(), ".")
 
         // the task id goes into the folder, not the name: the file name reaches the user as the book name
-        val tmpDir = File(System.getProperty("java.io.tmpdir"))
-        val dir = taskId?.let { File(tmpDir, "task_${it.toString().replace("-", "")}") } ?: tmpDir
+        return File(taskDirectory(taskId), safeBase + safeExt)
+    }
 
-        return File(dir, safeBase + safeExt)
+    private fun taskDirectory(taskId: UUID?): File {
+        val tmpDir = File(System.getProperty("java.io.tmpdir"))
+        return taskId?.let { File(tmpDir, "task_${it.toString().replace("-", "")}") } ?: tmpDir
     }
 
     companion object {

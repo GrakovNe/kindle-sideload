@@ -395,6 +395,33 @@ class FileDownloadServiceTest {
     }
 
     @Test
+    fun `a fileName-less download lands in the task directory`() = runTest {
+        whenever(
+            restTemplate.execute(
+                any<URI>(),
+                any<HttpMethod>(),
+                isNull(),
+                any<ResponseExtractor<*>>()
+            )
+        ).thenAnswer { invocation ->
+            @Suppress("UNCHECKED_CAST")
+            val extractor = invocation.getArgument(3, ResponseExtractor::class.java)
+            @Suppress("UNCHECKED_CAST")
+            (extractor as ResponseExtractor<ClientHttpResponse>)
+                .extractData(mockHttpBody("legacy content".toByteArray()))
+        }
+
+        val taskId = UUID.randomUUID()
+        val result = sut.download("https://example.com/books.zip", null, taskId)
+
+        // the extracted book is written next to the download under a sender-controlled name:
+        // a shared tmpdir would let two such tasks truncate each other's book
+        assertEquals("task_" + taskId.toString().replace("-", ""), result.parentFile.name)
+        assertEquals("legacy content", result.readText())
+        assertTrue(result.delete() && result.parentFile.delete())
+    }
+
+    @Test
     fun `deletes the partial file when the connection drops mid-stream`() = runTest {
         // every read entry point drops after the first bytes, whichever one the copy uses
         var delivered = false
