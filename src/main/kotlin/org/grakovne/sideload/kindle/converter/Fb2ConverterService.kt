@@ -66,12 +66,14 @@ class Fb2ConverterService(
         return result
             .onRight { logger.info { "The convertation of ${book.name} for user id: $userId finished successfully. Output files are: ${outputFiles.map { it.name }}" } }
             .map { ConversionResult(it, environment.name, outputFiles) }
-            .mapLeft {
+            .mapLeft { output ->
+                logger.error { "The convertation of ${book.name} for user id: $userId failed: ${summarizeConverterOutput(output)}" }
+                logger.debug { "The convertation of ${book.name} for user id: $userId failed with the converter output: $output" }
+
                 UnableConvertFile(
-                    details = it,
+                    details = output,
                     environmentId = environment.name
                 )
-                    .also { logger.error { "The convertation of ${book.name} for user id: $userId failed. See details: $it" } }
             }
     }
 
@@ -101,7 +103,8 @@ class Fb2ConverterService(
             return Either.Left(error)
         }
 
-        logger.warn { "The conversion with the user configuration failed for user id: $userId. Retrying with the default configuration. See details: $error" }
+        logger.warn { "The conversion with the user configuration failed for user id: $userId. Retrying with the default configuration: ${summarizeConverterOutput(error)}" }
+        logger.debug { "The converter output of the failed conversion for user id: $userId: $error" }
 
         environment
             .snapshotDirectory()
@@ -180,6 +183,18 @@ class Fb2ConverterService(
 
     companion object {
         private val logger = KotlinLogging.logger { }
+
+        // the superusers receive the log lines as they are: one readable reason instead of the whole converter output
+        private fun summarizeConverterOutput(output: String): String {
+            val reason = output.lineSequence()
+                .lastOrNull { it.contains("ERROR") }
+                ?: output.lineSequence().lastOrNull { it.isNotBlank() }
+                ?: "the converter produced no output"
+
+            return reason.replace('\t', ' ').take(MAX_SUMMARIZED_OUTPUT_LENGTH)
+        }
+
+        private const val MAX_SUMMARIZED_OUTPUT_LENGTH = 400
     }
 }
 
