@@ -2,10 +2,9 @@ package org.grakovne.sideload.kindle.converter.preprocessing
 
 import org.springframework.stereotype.Component
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.CodingErrorAction
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 @Component
 class XmlDeclarationRule : ConvertationFilePreprocessingRule {
@@ -17,10 +16,11 @@ class XmlDeclarationRule : ConvertationFilePreprocessingRule {
 
     override fun apply(file: File) {
         val hasBom = file.inputStream().use { it.readNBytes(UTF8_BOM.size) }.contentEquals(UTF8_BOM)
-        val temporary = Files.createTempFile(file.parentFile.toPath(), file.name, ".$TEMPORARY_SUFFIX").toFile()
+        // File API, not NIO Files: NIO paths reject names the platform locale cannot encode, skipping the rule
+        val temporary = File.createTempFile(TEMPORARY_PREFIX, ".$TEMPORARY_SUFFIX", file.parentFile)
 
         try {
-            Files.newOutputStream(temporary.toPath()).buffered().use { output ->
+            temporary.outputStream().buffered().use { output ->
                 if (hasBom) {
                     output.write(UTF8_BOM)
                 }
@@ -36,7 +36,9 @@ class XmlDeclarationRule : ConvertationFilePreprocessingRule {
                 }
             }
 
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            if (!temporary.renameTo(file)) {
+                throw IOException("unable to put the prepared file in place of ${file.name}")
+            }
         } finally {
             temporary.delete()
         }
@@ -75,6 +77,7 @@ class XmlDeclarationRule : ConvertationFilePreprocessingRule {
         private const val HEADER_SIZE = 512
         private const val CHUNK_SIZE = 8192
         private const val DECLARATION_MARKER = "<?xml"
+        private const val TEMPORARY_PREFIX = "fb2"
         private const val TEMPORARY_SUFFIX = "preprocessing"
 
         private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())

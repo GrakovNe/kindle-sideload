@@ -153,11 +153,12 @@ class Fb2ConverterService(
                 .setExecutable(true)
         }
         .let {
-            val inputFile = it.toPath().resolve(input.name).toFile()
+            // File API, not NIO: the book name is a zip entry name NIO paths reject under a non-UTF-8 locale
+            val inputFile = File(it, input.name)
 
             FileCopyUtils.copy(
                 input,
-                it.toPath().resolve(input.name).toFile()
+                inputFile
             )
 
             inputFile
