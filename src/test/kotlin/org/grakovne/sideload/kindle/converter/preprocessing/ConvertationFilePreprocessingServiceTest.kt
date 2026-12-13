@@ -112,6 +112,27 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `extracts the single fb2 with C1 control characters stripped from the entry name`() {
+        val archive = archive("books.zip", "x\u0085y.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        val book = sut.preprocess(archive)
+
+        assertEquals("x_y.fb2", book.name)
+    }
+
+    @Test
+    fun `extracts the single fb2 keeping a Cyrillic entry name intact`() {
+        val archive = archive("books.zip", "Толстой_Анна_Каренина.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        val book = sut.preprocess(archive)
+
+        assertEquals("Толстой_Анна_Каренина.fb2", book.name)
+        assertTrue(book.readText().startsWith("<?xml"))
+    }
+
+    @Test
     fun `extracts a single fb2 entry regardless of the entry name case`() {
         val archive = archive("books.zip", "BOOK.FB2" to fb2Body())
         val sut = service(XmlDeclarationRule())

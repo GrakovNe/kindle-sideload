@@ -82,7 +82,7 @@ class ConvertationFilePreprocessingService(
     private fun String.isFb2Name() = File(this).extension.equals("fb2", ignoreCase = true)
 
     // control characters would otherwise reach the admin-channel log lines unsanitised
-    private fun String.basename() = substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\p{Cntrl}]"), "_")
+    private fun String.basename() = substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\p{Cc}]"), "_")
 
     companion object {
         private val logger = KotlinLogging.logger { }
