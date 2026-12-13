@@ -112,6 +112,17 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `extracts a single fb2 entry regardless of the entry name case`() {
+        val archive = archive("books.zip", "BOOK.FB2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        val book = sut.preprocess(archive)
+
+        assertEquals("BOOK.FB2", book.name)
+        assertTrue(book.readText().startsWith("<?xml"))
+    }
+
+    @Test
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
