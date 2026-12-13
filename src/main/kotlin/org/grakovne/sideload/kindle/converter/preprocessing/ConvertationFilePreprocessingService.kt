@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.zip.ZipFile
 
 // Applies the rules to a downloaded book in sequence; a broken rule is logged and skipped, never fails the book.
 @Service
@@ -46,7 +47,7 @@ class ConvertationFilePreprocessingService(
     }
 
     // the archives come from the bot users: an entry like ../../x.fb2 must not escape the extraction folder
-    private fun hasUnsafeEntryNames(file: File): Boolean = java.util.zip.ZipFile(file).use { zip ->
+    private fun hasUnsafeEntryNames(file: File): Boolean = ZipFile(file).use { zip ->
         zip.entries().asSequence().any { isUnsafeEntryName(it.name) }
     }
 

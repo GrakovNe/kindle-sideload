@@ -69,6 +69,17 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `leaves a file with the declaration preceded by whitespace untouched`() {
+        val content = "\n  <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + fb2Body()
+        val file = File(tempDir, "book.fb2").apply { writeText(content) }
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(file)
+
+        assertEquals(content, file.readText())
+    }
+
+    @Test
     fun `fixes an fb2 file inside the archive`() {
         val archive = archive("books.zip", "inner.fb2" to fb2Body())
         val sut = service(XmlDeclarationRule())
@@ -118,6 +129,22 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `passes an archive with absolute entry names through untouched`() {
+        val archive = File(tempDir, "books.zip")
+        ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("/abs.fb2"))
+            zip.write(fb2Body().toByteArray())
+            zip.closeEntry()
+        }
+        val before = archive.readBytes()
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+
+        assertContentEquals(before, archive.readBytes())
+    }
+
+    @Test
     fun `fixes only the applicable file inside a nested archive and keeps the layout`() {
         val archive = archive("books.zip", "covers/inner.fb2" to fb2Body(), "readme.txt" to "not a book")
         val sut = service(XmlDeclarationRule())
@@ -126,6 +153,19 @@ class ConvertationFilePreprocessingServiceTest {
 
         assertTrue(readArchiveEntry(archive, "covers/inner.fb2").startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"))
         assertEquals("not a book", readArchiveEntry(archive, "readme.txt"))
+    }
+
+    @Test
+    fun `keeps the archive byte-identical on the second run`() {
+        val archive = archive("books.zip", "inner.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+        val afterFirstRun = archive.readBytes()
+
+        sut.preprocess(archive)
+
+        assertContentEquals(afterFirstRun, archive.readBytes())
     }
 
     @Test

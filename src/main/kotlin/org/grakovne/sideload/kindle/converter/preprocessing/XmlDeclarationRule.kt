@@ -32,7 +32,7 @@ class XmlDeclarationRule : ConvertationFilePreprocessingRule {
         val head = file.inputStream().use { it.readNBytes(HEADER_SIZE) }
         val withoutBom = if (head.startsWith(UTF8_BOM)) head.copyOfRange(UTF8_BOM.size, head.size) else head
 
-        return withoutBom.toString(Charsets.UTF_8).startsWith(DECLARATION_MARKER)
+        return withoutBom.toString(Charsets.UTF_8).trimStart().startsWith(DECLARATION_MARKER)
     }
 
     private fun isUTF8(bytes: ByteArray): Boolean = runCatching {

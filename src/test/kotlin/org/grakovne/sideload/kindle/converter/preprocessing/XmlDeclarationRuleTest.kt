@@ -29,15 +29,33 @@ class XmlDeclarationRuleTest {
     }
 
     @Test
-    fun `is not applicable to a file that is not valid UTF-8`() {
-        val file = file("book.fb2", fb2Body().toByteArray() + byteArrayOf(0xFF.toByte(), 0x80.toByte()))
+    fun `is not applicable to a file with another extension`() {
+        val file = file("book.txt", fb2Body().toByteArray())
 
         assertFalse(sut.isApplicable(file))
     }
 
     @Test
-    fun `is not applicable to a file with another extension`() {
-        val file = file("book.txt", fb2Body().toByteArray())
+    fun `is not applicable when the xml declaration is preceded by whitespace`() {
+        val file = file("book.fb2", ("\n  <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + fb2Body()).toByteArray())
+
+        assertFalse(sut.isApplicable(file))
+    }
+
+    @Test
+    fun `is not applicable to a file with a bom and the xml declaration`() {
+        val file = File(tempDir, "book.fb2")
+        file.writeBytes(
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+                ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + fb2Body()).toByteArray()
+        )
+
+        assertFalse(sut.isApplicable(file))
+    }
+
+    @Test
+    fun `is not applicable to a file that is not valid UTF-8`() {
+        val file = file("book.fb2", fb2Body().toByteArray() + byteArrayOf(0xFF.toByte(), 0x80.toByte()))
 
         assertFalse(sut.isApplicable(file))
     }
