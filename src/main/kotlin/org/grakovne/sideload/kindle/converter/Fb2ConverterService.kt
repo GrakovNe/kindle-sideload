@@ -185,7 +185,7 @@ class Fb2ConverterService(
         private val logger = KotlinLogging.logger { }
 
         // the superusers receive the log lines as they are: one readable reason instead of the whole converter output
-        private fun summarizeConverterOutput(output: String): String {
+        internal fun summarizeConverterOutput(output: String): String {
             val reason = output.lineSequence()
                 .lastOrNull { it.contains("ERROR") }
                 ?: output.lineSequence().lastOrNull { it.isNotBlank() }

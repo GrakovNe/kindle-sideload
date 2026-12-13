@@ -255,5 +255,36 @@ class Fb2ConverterServiceTest {
         verify(cliRunner, times(2)).runCli(any<String>(), any<String>(), any<String>(), any<File>())
     }
 
+    @Test
+    fun `summarizes the converter output to the last error line`() {
+        val output = "start\nERROR first problem\nmore info\nERROR the real reason\n"
+
+        assertEquals("ERROR the real reason", Fb2ConverterService.summarizeConverterOutput(output))
+    }
+
+    @Test
+    fun `falls back to the last non-blank line when the converter output has no error`() {
+        val output = "start\n\nfinished with a warning\n   \n"
+
+        assertEquals("finished with a warning", Fb2ConverterService.summarizeConverterOutput(output))
+    }
+
+    @Test
+    fun `truncates the summarized reason to the admin-channel safe length`() {
+        val output = "ERROR ${"x".repeat(500)}"
+
+        assertEquals(400, Fb2ConverterService.summarizeConverterOutput(output).length)
+    }
+
+    @Test
+    fun `replaces tabs with spaces in the summarized reason`() {
+        assertEquals("ERROR a b", Fb2ConverterService.summarizeConverterOutput("ERROR\ta\tb"))
+    }
+
+    @Test
+    fun `reports the missing output when the converter produced nothing readable`() {
+        assertEquals("the converter produced no output", Fb2ConverterService.summarizeConverterOutput("  \n \n"))
+    }
+
     private fun book(name: String) = File(tempDir, name).apply { writeText("source content") }
 }
