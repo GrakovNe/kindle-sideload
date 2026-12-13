@@ -17,6 +17,12 @@ class ConvertationFileValidationRulesTest {
     }
 
     @Test
+    fun `accepts the supported file types regardless of case`() {
+        assertEquals(Either.Right(Unit), rule.apply(File("BOOK.FB2")))
+        assertEquals(Either.Right(Unit), rule.apply(File("CONFIGURATION.ZIP")))
+    }
+
+    @Test
     fun `rejects an unsupported file type`() {
         val result = rule.apply(File("book.epub"))
 
