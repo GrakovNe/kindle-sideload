@@ -13,6 +13,9 @@ import org.grakovne.sideload.kindle.converter.ConverterService
 import org.grakovne.sideload.kindle.converter.FatalError
 import org.grakovne.sideload.kindle.converter.UnableConvertFile
 import org.grakovne.sideload.kindle.converter.UnableFetchFile
+import org.grakovne.sideload.kindle.converter.UnableUnpackFile
+import org.grakovne.sideload.kindle.converter.preprocessing.ConvertationFilePreprocessingService
+import org.grakovne.sideload.kindle.converter.preprocessing.ConvertationFileUnpackException
 import org.grakovne.sideload.kindle.converter.task.configuration.ConvertationQueueProperties
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTask
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTaskStatus
@@ -28,6 +31,7 @@ import org.mockito.Mockito.timeout
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -56,6 +60,7 @@ class ConvertSourceFilePeriodicServiceTest {
     private val converterService: ConverterService = mock()
     private val taskService: ConvertationTaskService = mock()
     private val eventSender: EventSender = mock()
+    private val preprocessingService: ConvertationFilePreprocessingService = mock()
 
     private lateinit var sut: ConvertSourceFilePeriodicService
     private lateinit var downloaded: File
@@ -68,6 +73,7 @@ class ConvertSourceFilePeriodicServiceTest {
         downloaded = File(tempDir, "book.fb2").apply { writeText("book content") }
         whenever(taskService.claimTaskForProcessing(any(), any(), any()))
             .thenAnswer { claimedBySut.add(it.getArgument(0)) }
+        whenever(preprocessingService.preprocess(any())).thenAnswer { it.arguments[0] }
     }
 
     private fun newService(
@@ -79,6 +85,7 @@ class ConvertSourceFilePeriodicServiceTest {
         converterService,
         taskService,
         eventSender,
+        preprocessingService,
         ConvertationQueueProperties().apply {
             this.maxConcurrentConversions = maxConcurrentConversions
             downloadRetryMaxAge?.let { this.downloadRetryMaxAge = it }
@@ -107,6 +114,46 @@ class ConvertSourceFilePeriodicServiceTest {
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
         assertEquals(ConvertationTaskStatus.SUCCESS, tasks.firstValue.status)
+    }
+
+    @Test
+    fun `preprocesses the downloaded file and converts the file preprocessing returned`() {
+        val unpacked = File(tempDir, "unpacked.fb2").apply { writeText("unpacked content") }
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
+        whenever(preprocessingService.preprocess(downloaded)).thenReturn(unpacked)
+        whenever(converterService.convertAndCollect(any<String>(), any<File>()))
+            .thenReturn(Either.Right(ConversionResult("all good", "env-1", listOf(unpacked))))
+
+        sut.convertSourceFiles()
+
+        verify(converterService, timeout(AWAIT_MILLIS)).convertAndCollect(any<String>(), eq(unpacked))
+
+        val order = inOrder(preprocessingService, converterService)
+        order.verify(preprocessingService).preprocess(downloaded)
+        order.verify(converterService).convertAndCollect(any<String>(), eq(unpacked))
+    }
+
+    @Test
+    fun `marks the task as failed with the reason when the source file cannot be unpacked`() {
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
+        whenever(preprocessingService.preprocess(downloaded))
+            .thenThrow(ConvertationFileUnpackException("The archive must contain a single fb2 file"))
+
+        sut.convertSourceFiles()
+
+        val events = argumentCaptor<ConvertationFinishedEvent>()
+        verify(eventSender, timeout(AWAIT_MILLIS)).sendEvent(events.capture())
+        val event = events.firstValue
+        assertEquals(ConvertationFinishedStatus.FAILED, event.status)
+        assertEquals("The archive must contain a single fb2 file", event.log)
+        assertEquals(UnableUnpackFile("The archive must contain a single fb2 file"), event.failureReason)
+
+        val tasks = argumentCaptor<ConvertationTask>()
+        verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
+        assertEquals(ConvertationTaskStatus.FAILED, tasks.firstValue.status)
+        assertTrue(tasks.firstValue.failReason.orEmpty().contains("The archive must contain a single fb2 file"))
     }
 
     @Test

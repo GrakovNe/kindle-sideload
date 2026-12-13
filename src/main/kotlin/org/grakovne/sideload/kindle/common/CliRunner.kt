@@ -66,7 +66,8 @@ class CliRunner {
             Either.Right(result)
         } else {
             logger.error { "Executable process ${process.pid()} has been failed. Exit code = $exitCode" }
-            logger.error { "Executable process ${process.pid()} error output is: $result" }
+            // DEBUG, not ERROR: the log appender forwards WARN+ to the superusers in one batch, an output wall would blow its Telegram limit
+            logger.debug { "Executable process ${process.pid()} error output is: $result" }
 
             Either.Left(result)
         }

@@ -5,10 +5,13 @@ import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ZipArchiveServiceTest {
 
@@ -46,6 +49,17 @@ class ZipArchiveServiceTest {
     }
 
     @Test
+    fun `drops symlink entries instead of materialising them`() {
+        val target = File(tempDir, "target").apply { mkdirs() }
+        val zipFile = File(tempDir, "books.zip").apply { writeBytes(Base64.getDecoder().decode(SYMLINK_ARCHIVE)) }
+
+        sut.unpack(zipFile, target)
+
+        assertTrue(File(target, "good.fb2").exists())
+        assertFalse(File(target, "leak").exists())
+    }
+
+    @Test
     fun `throws on a corrupt archive`() {
         val corrupt = File(tempDir, "corrupt.zip").apply { writeBytes("this is not a zip".toByteArray()) }
         val target = File(tempDir, "corrupt-target").apply { mkdirs() }
@@ -54,4 +68,7 @@ class ZipArchiveServiceTest {
             sut.unpack(corrupt, target)
         }
     }
+
+    // a zip made with `zip -y`: a plain good.fb2 entry and a "leak" entry stored as a unix symbolic link
+    private val SYMLINK_ARCHIVE = "UEsDBBQAAAAIADBcjV3ez2wTYgAAAHwAAAAIABwAZ29vZC5mYjJVVAkAA4yCHmuMgh5rdXgLAAEE6AMAAAToAwAAs3HLTC7JzM9zys/PVqjIzckrtlXKKCkpsNLXLy8v10svykwqLU4t0isq1QfK6qdBVCcBVesb6Rko2XEp2CTlp1Ta2RSngmXsbArsSlKLS2z0C+xs9OGC+mBFXDb6SNbZAQBQSwMECgAAAAAAMFyNXf8RScQIAAAACAAAAAQAHABsZWFrVVQJAAOMgh5rjIIea3V4CwABBOgDAAAE6AMAAGdvb2QuZmIyUEsBAh4DFAAAAAgAMFyNXd7PbBNiAAAAfAAAAAgAGAAAAAAAAQAAAKSBAAAAAGdvb2QuZmIyVVQFAAOMgh5rdXgLAAEE6AMAAAToAwAAUEsBAh4DCgAAAAAAMFyNXf8RScQIAAAACAAAAAQAGAAAAAAAAAAAAP+hpAAAAGxlYWtVVAUAA4yCHmt1eAsAAQToAwAABOgDAABQSwUGAAAAAAIAAgCYAAAA6gAAAAAA"
 }

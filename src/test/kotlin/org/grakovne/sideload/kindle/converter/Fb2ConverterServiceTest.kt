@@ -188,7 +188,7 @@ class Fb2ConverterServiceTest {
         verify(cliRunner).runCli(
             "/bin/bash",
             "-c",
-            "${File(environment, "fbc").absolutePath} -c configuration.toml convert --to azw8 --verbose book.fb2",
+            "${File(environment, "fbc").absolutePath} -c 'configuration.toml' convert --to azw8 --verbose 'book.fb2'",
             environment
         )
     }
@@ -207,9 +207,30 @@ class Fb2ConverterServiceTest {
         verify(cliRunner).runCli(
             "/bin/bash",
             "-c",
-            "${File(environment, "fbc").absolutePath}  convert --to azw8 --verbose book.fb2",
+            "${File(environment, "fbc").absolutePath}  convert --to azw8 --verbose 'book.fb2'",
             environment
         )
+    }
+
+    @Test
+    fun `quotes the book file name so shell metacharacters are not interpreted`() {
+        whenever(validationService.validate(any<File>())).thenReturn(Either.Right(Unit))
+        whenever(cliRunner.runCli(any<String>(), any<String>(), any<String>(), any<File>()))
+            .thenReturn(Either.Right("log"))
+
+        sut.convertAndCollect("user-1", book("x; touch pwned #.fb2"))
+
+        val commands = argumentCaptor<String>()
+        verify(cliRunner).runCli(eq("/bin/bash"), eq("-c"), commands.capture(), eq(environment))
+        assertTrue(commands.firstValue.contains("'x; touch pwned #.fb2'"))
+    }
+
+    @Test
+    fun `shell quote wraps the value in single quotes and escapes an embedded single quote`() {
+        assertEquals("'book.fb2'", Fb2ConverterService.shellQuote("book.fb2"))
+        assertEquals("'The Hobbit.fb2'", Fb2ConverterService.shellQuote("The Hobbit.fb2"))
+        assertEquals("'x; id #.fb2'", Fb2ConverterService.shellQuote("x; id #.fb2"))
+        assertEquals("'it'\\''s.fb2'", Fb2ConverterService.shellQuote("it's.fb2"))
     }
 
     @Test
@@ -235,8 +256,8 @@ class Fb2ConverterServiceTest {
 
         val commands = argumentCaptor<String>()
         verify(cliRunner, times(2)).runCli(eq("/bin/bash"), eq("-c"), commands.capture(), eq(environment))
-        assertTrue(commands.allValues[0].contains("-c configuration.toml"))
-        assertFalse(commands.allValues[1].contains("-c configuration.toml"))
+        assertTrue(commands.allValues[0].contains("-c 'configuration.toml'"))
+        assertFalse(commands.allValues[1].contains("-c 'configuration.toml'"))
     }
 
     @Test
@@ -253,6 +274,37 @@ class Fb2ConverterServiceTest {
         val error = result.fold(ifLeft = { it }, ifRight = { throw AssertionError() })
         assertEquals(UnableConvertFile("user configuration exploded", "fb2-env"), error)
         verify(cliRunner, times(2)).runCli(any<String>(), any<String>(), any<String>(), any<File>())
+    }
+
+    @Test
+    fun `summarizes the converter output to the last error line`() {
+        val output = "start\nERROR first problem\nmore info\nERROR the real reason\n"
+
+        assertEquals("ERROR the real reason", Fb2ConverterService.summarizeConverterOutput(output))
+    }
+
+    @Test
+    fun `falls back to the last non-blank line when the converter output has no error`() {
+        val output = "start\n\nfinished with a warning\n   \n"
+
+        assertEquals("finished with a warning", Fb2ConverterService.summarizeConverterOutput(output))
+    }
+
+    @Test
+    fun `truncates the summarized reason to the admin-channel safe length`() {
+        val output = "ERROR ${"x".repeat(500)}"
+
+        assertEquals(400, Fb2ConverterService.summarizeConverterOutput(output).length)
+    }
+
+    @Test
+    fun `replaces tabs with spaces in the summarized reason`() {
+        assertEquals("ERROR a b", Fb2ConverterService.summarizeConverterOutput("ERROR\ta\tb"))
+    }
+
+    @Test
+    fun `reports the missing output when the converter produced nothing readable`() {
+        assertEquals("the converter produced no output", Fb2ConverterService.summarizeConverterOutput("  \n \n"))
     }
 
     private fun book(name: String) = File(tempDir, name).apply { writeText("source content") }
