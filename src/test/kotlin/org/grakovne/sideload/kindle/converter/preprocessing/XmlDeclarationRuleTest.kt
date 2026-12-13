@@ -1,0 +1,71 @@
+package org.grakovne.sideload.kindle.converter.preprocessing
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class XmlDeclarationRuleTest {
+
+    @TempDir
+    lateinit var tempDir: File
+
+    private val sut = XmlDeclarationRule()
+
+    @Test
+    fun `is applicable to an fb2 file without the xml declaration`() {
+        val file = file("book.fb2", fb2Body().toByteArray())
+
+        assertTrue(sut.isApplicable(file))
+    }
+
+    @Test
+    fun `is not applicable to an fb2 file with the xml declaration`() {
+        val file = file("book.fb2", ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + fb2Body()).toByteArray())
+
+        assertFalse(sut.isApplicable(file))
+    }
+
+    @Test
+    fun `is not applicable to a file that is not valid UTF-8`() {
+        val file = file("book.fb2", fb2Body().toByteArray() + byteArrayOf(0xFF.toByte(), 0x80.toByte()))
+
+        assertFalse(sut.isApplicable(file))
+    }
+
+    @Test
+    fun `is not applicable to a file with another extension`() {
+        val file = file("book.txt", fb2Body().toByteArray())
+
+        assertFalse(sut.isApplicable(file))
+    }
+
+    @Test
+    fun `apply prepends the declaration and keeps the original content`() {
+        val file = file("book.fb2", fb2Body().toByteArray())
+        val original = file.readText()
+
+        sut.apply(file)
+
+        assertEquals("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n$original", file.readText())
+    }
+
+    @Test
+    fun `apply keeps the utf-8 bom in front of the declaration`() {
+        val file = File(tempDir, "book.fb2")
+        file.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + fb2Body().toByteArray())
+
+        sut.apply(file)
+
+        assertTrue(file.readText().startsWith("\uFEFF<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"))
+    }
+
+    private fun file(name: String, content: ByteArray): File = File(tempDir, name).apply { writeBytes(content) }
+
+    private fun fb2Body() = """<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+ <description><title-info><book-title>Книга</book-title></title-info></description>
+ <body><section><p>Текст</p></section></body>
+</FictionBook>"""
+}

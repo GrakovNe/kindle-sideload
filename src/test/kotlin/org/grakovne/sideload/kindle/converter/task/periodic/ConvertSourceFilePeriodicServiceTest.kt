@@ -13,6 +13,7 @@ import org.grakovne.sideload.kindle.converter.ConverterService
 import org.grakovne.sideload.kindle.converter.FatalError
 import org.grakovne.sideload.kindle.converter.UnableConvertFile
 import org.grakovne.sideload.kindle.converter.UnableFetchFile
+import org.grakovne.sideload.kindle.converter.preprocessing.ConvertationFilePreprocessingService
 import org.grakovne.sideload.kindle.converter.task.configuration.ConvertationQueueProperties
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTask
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTaskStatus
@@ -28,6 +29,7 @@ import org.mockito.Mockito.timeout
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -56,6 +58,7 @@ class ConvertSourceFilePeriodicServiceTest {
     private val converterService: ConverterService = mock()
     private val taskService: ConvertationTaskService = mock()
     private val eventSender: EventSender = mock()
+    private val preprocessingService: ConvertationFilePreprocessingService = mock()
 
     private lateinit var sut: ConvertSourceFilePeriodicService
     private lateinit var downloaded: File
@@ -79,6 +82,7 @@ class ConvertSourceFilePeriodicServiceTest {
         converterService,
         taskService,
         eventSender,
+        preprocessingService,
         ConvertationQueueProperties().apply {
             this.maxConcurrentConversions = maxConcurrentConversions
             downloadRetryMaxAge?.let { this.downloadRetryMaxAge = it }
@@ -107,6 +111,22 @@ class ConvertSourceFilePeriodicServiceTest {
         val tasks = argumentCaptor<ConvertationTask>()
         verify(taskService, timeout(AWAIT_MILLIS)).updateTask(tasks.capture())
         assertEquals(ConvertationTaskStatus.SUCCESS, tasks.firstValue.status)
+    }
+
+    @Test
+    fun `preprocesses the downloaded file before the conversion`() {
+        whenever(taskService.fetchTasksForProcessing(any())).thenReturn(listOf(task()))
+        runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(downloaded) }
+        whenever(converterService.convertAndCollect(any<String>(), any<File>()))
+            .thenReturn(Either.Right(ConversionResult("all good", "env-1", listOf(downloaded))))
+
+        sut.convertSourceFiles()
+
+        verify(converterService, timeout(AWAIT_MILLIS)).convertAndCollect(any<String>(), eq(downloaded))
+
+        val order = inOrder(preprocessingService, converterService)
+        order.verify(preprocessingService).preprocess(downloaded)
+        order.verify(converterService).convertAndCollect(any<String>(), eq(downloaded))
     }
 
     @Test

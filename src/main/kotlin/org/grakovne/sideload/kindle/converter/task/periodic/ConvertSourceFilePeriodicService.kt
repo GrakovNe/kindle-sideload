@@ -16,6 +16,7 @@ import org.grakovne.sideload.kindle.converter.ConvertationError
 import org.grakovne.sideload.kindle.converter.ConverterService
 import org.grakovne.sideload.kindle.converter.FatalError
 import org.grakovne.sideload.kindle.converter.UnableFetchFile
+import org.grakovne.sideload.kindle.converter.preprocessing.ConvertationFilePreprocessingService
 import org.grakovne.sideload.kindle.converter.task.configuration.ConvertationQueueProperties
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTask
 import org.grakovne.sideload.kindle.converter.task.domain.ConvertationTaskStatus
@@ -38,6 +39,7 @@ class ConvertSourceFilePeriodicService(
     private val converterService: ConverterService,
     private val taskService: ConvertationTaskService,
     private val eventSender: EventSender,
+    private val preprocessingService: ConvertationFilePreprocessingService,
     queueProperties: ConvertationQueueProperties
 ) : DisposableBean {
 
@@ -160,10 +162,9 @@ class ConvertSourceFilePeriodicService(
     }
 
     private suspend fun processTask(task: ConvertationTask): Either<ConvertationError, ConversionResult> = try {
-        converterService.convertAndCollect(
-            task.userId,
-            downloadService.download(task.sourceFileUrl, fileName = task.fileName, taskId = task.id)
-        )
+        val book = downloadService.download(task.sourceFileUrl, fileName = task.fileName, taskId = task.id)
+        preprocessingService.preprocess(book)
+        converterService.convertAndCollect(task.userId, book)
     } catch (ex: CancellationException) {
         // a cancellation is not a conversion failure: the task must stay retryable, not FAILED
         throw ex
