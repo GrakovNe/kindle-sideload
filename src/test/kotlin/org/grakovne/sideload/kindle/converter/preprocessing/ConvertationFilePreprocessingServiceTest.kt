@@ -145,6 +145,38 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `passes an archive with backslash traversal entry names through untouched`() {
+        val archive = File(tempDir, "books.zip")
+        ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("..\\evil.fb2"))
+            zip.write(fb2Body().toByteArray())
+            zip.closeEntry()
+        }
+        val before = archive.readBytes()
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+
+        assertContentEquals(before, archive.readBytes())
+    }
+
+    @Test
+    fun `passes an archive with mid-path traversal entry names through untouched`() {
+        val archive = File(tempDir, "books.zip")
+        ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("covers/../evil.fb2"))
+            zip.write(fb2Body().toByteArray())
+            zip.closeEntry()
+        }
+        val before = archive.readBytes()
+        val sut = service(XmlDeclarationRule())
+
+        sut.preprocess(archive)
+
+        assertContentEquals(before, archive.readBytes())
+    }
+
+    @Test
     fun `fixes only the applicable file inside a nested archive and keeps the layout`() {
         val archive = archive("books.zip", "covers/inner.fb2" to fb2Body(), "readme.txt" to "not a book")
         val sut = service(XmlDeclarationRule())

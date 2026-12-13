@@ -61,6 +61,27 @@ class XmlDeclarationRuleTest {
     }
 
     @Test
+    fun `is applicable to a multi-byte character split across chunk boundaries`() {
+        val content = "a".repeat(8191) + "я" + "a".repeat(10)
+
+        assertTrue(sut.isApplicable(file("book.fb2", content.toByteArray())))
+    }
+
+    @Test
+    fun `is not applicable when a multi-byte sequence is truncated at the end of the file`() {
+        val content = "a".repeat(8191).toByteArray() + byteArrayOf(0xC3.toByte())
+
+        assertFalse(sut.isApplicable(file("book.fb2", content)))
+    }
+
+    @Test
+    fun `is not applicable when a continuation byte is invalid across a chunk boundary`() {
+        val content = "a".repeat(8191).toByteArray() + byteArrayOf(0xC3.toByte(), 0x28)
+
+        assertFalse(sut.isApplicable(file("book.fb2", content)))
+    }
+
+    @Test
     fun `apply prepends the declaration and keeps the original content`() {
         val file = file("book.fb2", fb2Body().toByteArray())
         val original = file.readText()
