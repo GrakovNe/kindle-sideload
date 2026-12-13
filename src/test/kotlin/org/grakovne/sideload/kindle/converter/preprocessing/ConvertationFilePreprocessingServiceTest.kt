@@ -104,6 +104,9 @@ class ConvertationFilePreprocessingServiceTest {
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
+        val empty = archive("empty.zip")
+        assertFailsWith<ConvertationFileUnpackException> { sut.preprocess(empty) }
+
         val noBooks = archive("no-books.zip", "readme.txt" to "not a book")
         assertFailsWith<ConvertationFileUnpackException> { sut.preprocess(noBooks) }
 
