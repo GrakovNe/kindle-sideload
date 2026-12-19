@@ -1,5 +1,5 @@
 plugins {
-    id("org.springframework.boot") version "4.2.0"
+    id("org.springframework.boot") version "4.2.1"
     id("io.spring.dependency-management") version "1.1.7"
     kotlin("jvm") version "2.5.0"
     kotlin("plugin.spring") version "2.5.0"
@@ -26,7 +26,7 @@ dependencies {
     // scripts directly, so db/migration is the single source of truth.
     jooqCodegen("org.jooq:jooq-meta-extensions:3.21.10")
 
-    implementation("com.github.pengrad:java-telegram-bot-api:10.4.0")
+    implementation("com.github.pengrad:java-telegram-bot-api:10.4.1")
 
     implementation("io.arrow-kt:arrow-core:2.4.0")
     implementation("org.apache.commons:commons-text:1.15.0")
