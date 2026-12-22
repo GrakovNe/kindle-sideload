@@ -8,8 +8,10 @@ import org.grakovne.sideload.kindle.converter.binary.provider.GitHubRelease
 import org.grakovne.sideload.kindle.converter.binary.reference.domain.BinaryError
 import org.grakovne.sideload.kindle.converter.binary.unpack.ArchivedBinaryUnpackService
 import org.springframework.http.HttpMethod
+import org.springframework.http.converter.HttpMessageConversionException
 import org.springframework.stereotype.Service
 import org.springframework.util.StreamUtils
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
 import java.io.File
 import java.io.FileOutputStream
@@ -22,17 +24,33 @@ class GithubConverterBinaryFetchService(
     private val archivedBinaryUnpackService: ArchivedBinaryUnpackService
 ) : ConverterBinaryFetchService {
 
-    private fun fetchReleases() = restTemplate
-        .also { logger.info { "Checking newest versions of Binary at GitHub" } }
-        .getForEntity(sourceProperties.releasesUrl, GitHubRelease::class.java).body
-        ?.let { release ->
-            logger
-                .info { "Newest versions of Binary checked. Latest version has been published at: ${release.publishedAt}" }
-            let { Either.Right(release) }
+    private fun fetchReleases(): Either<BinaryError, GitHubRelease> {
+        logger.info { "Checking newest versions of Binary at GitHub" }
+        val release = try {
+            restTemplate.getForEntity(sourceProperties.releasesUrl, GitHubRelease::class.java).body
+        } catch (exception: RestClientException) {
+            logFetchFailure(exception)
+            return Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY)
+        } catch (exception: HttpMessageConversionException) {
+            logFetchFailure(exception)
+            return Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY)
         }
-        ?: Either
-            .Left(BinaryError.UNABLE_TO_FETCH_BINARY_NO_CONTENT)
-            .also { logger.error { "Unable to check newest versions of Binary. See details: $it" } }
+        return release
+            ?.let {
+                logger.info { "Newest versions of Binary checked. Latest version has been published at: ${it.publishedAt}" }
+                Either.Right(it)
+            }
+            ?: Either
+                .Left(BinaryError.UNABLE_TO_FETCH_BINARY_NO_CONTENT)
+                .also { logger.error { "Unable to check newest versions of Binary. See details: $it" } }
+    }
+
+    private fun logFetchFailure(exception: Exception) {
+        logger.warn(
+            "Unable to check newest versions of Binary at ${sourceProperties.releasesUrl}: ${exception.message}",
+            exception
+        )
+    }
 
     override fun fetchLatestPublishedAt() = fetchReleases().map { it.publishedAt }
 
@@ -54,13 +72,13 @@ class GithubConverterBinaryFetchService(
                         .also { logger.error { "Unable to find Binary for $platform, failing" } }
             }
             .fold(
-                ifLeft = { return Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY_NO_CONTENT) },
+                ifLeft = { return Either.Left(it) },
                 ifRight = { it }
             )
 
-        return restTemplate
-            .also { logger.info { "Fetching Binary file by url: $downloadLink" } }
-            .execute(
+        logger.info { "Fetching Binary file by url: $downloadLink" }
+        val downloaded = try {
+            restTemplate.execute(
                 downloadLink,
                 HttpMethod.GET,
                 null,
@@ -70,6 +88,14 @@ class GithubConverterBinaryFetchService(
                     file
                 }
             )
+        } catch (exception: RestClientException) {
+            logger.warn(
+                "Unable to download Binary file from $downloadLink: ${exception.message}",
+                exception
+            )
+            return Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY)
+        }
+        return downloaded
             ?.also { logger.info { "Fetched Binary file by url: $downloadLink" } }
             ?.let { archivedBinaryUnpackService.unpack(it) }
             ?.onRight { logger.info { "Saved unpacked Binary file" } }
