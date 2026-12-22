@@ -20,11 +20,13 @@ import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.client.ClientHttpResponse
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.ResponseExtractor
 import org.springframework.web.client.RestTemplate
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.SocketException
 import java.time.Instant
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -76,6 +78,21 @@ class GithubConverterBinaryFetchServiceTest {
     }
 
     @Test
+    fun `reports unable to fetch binary when the releases request times out`() {
+        whenever(restTemplate.getForEntity(any<String>(), eq(GitHubRelease::class.java)))
+            .thenThrow(
+                ResourceAccessException(
+                    "I/O error on GET request for \"https://github.com/releases\": HTTP connect timed out",
+                    SocketException("HTTP connect timed out")
+                )
+            )
+
+        val result = sut.fetchLatestPublishedAt()
+
+        assertEquals(Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY), result)
+    }
+
+    @Test
     fun `downloads and unpacks the binary for the required platform`() {
         stubReleases(
             release(
@@ -116,6 +133,21 @@ class GithubConverterBinaryFetchServiceTest {
         val result = sut.fetchForPlatform("darwin-arm64")
 
         assertEquals(Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY_NO_CONTENT), result)
+    }
+
+    @Test
+    fun `reports unable to fetch binary when the releases request fails on platform fetch`() {
+        whenever(restTemplate.getForEntity(any<String>(), eq(GitHubRelease::class.java)))
+            .thenThrow(
+                ResourceAccessException(
+                    "I/O error on GET request for \"https://github.com/releases\": HTTP connect timed out",
+                    SocketException("HTTP connect timed out")
+                )
+            )
+
+        val result = sut.fetchForPlatform("darwin-arm64")
+
+        assertEquals(Either.Left(BinaryError.UNABLE_TO_FETCH_BINARY), result)
     }
 
     @Test
