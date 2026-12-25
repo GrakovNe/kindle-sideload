@@ -20,7 +20,8 @@ spring:
 
   datasource:
     platform: postgres
-    url: jdbc:postgresql://localhost:5432/kindle_sideload
+    # connect/socket bounds so a hung PostgreSQL fails fast (task released and retried) instead of blocking scheduler threads forever
+    url: jdbc:postgresql://localhost:5432/kindle_sideload?connectTimeout=10&socketTimeout=30
     username: kindle_sideload
     password: kindle_sideload
     driverClassName: org.postgresql.Driver
