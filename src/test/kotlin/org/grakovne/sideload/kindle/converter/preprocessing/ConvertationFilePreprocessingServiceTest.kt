@@ -186,6 +186,14 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `fails when a file with the zip magic under an fb2 name is not a readable archive`() {
+        val broken = File(tempDir, "trunc.fb2").apply { writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x01, 0x02)) }
+        val sut = service(XmlDeclarationRule())
+
+        assertFailsWith<ConvertationFileUnpackException> { sut.preprocess(broken) }
+    }
+
+    @Test
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
