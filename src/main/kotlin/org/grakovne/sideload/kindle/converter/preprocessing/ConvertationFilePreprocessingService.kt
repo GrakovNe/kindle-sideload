@@ -86,8 +86,10 @@ class ConvertationFilePreprocessingService(
 
     private enum class RuleOutcome { APPLIED, SKIPPED, FAILED }
 
-    // the sender controls both the name and the content: a zip wrapped in an fb2 name must still be unpacked
-    private fun File.isZipArchive() = extension.equals("zip", ignoreCase = true) || startsWithZipMagic()
+    // a zip wrapped in an fb2 name must still be unpacked; the sniff is fb2-only so real epubs pass through
+    private fun File.isZipArchive() =
+        extension.equals("zip", ignoreCase = true) ||
+            (extension.equals("fb2", ignoreCase = true) && startsWithZipMagic())
 
     private fun File.startsWithZipMagic() = runCatching {
         val magic = ByteArray(4)

@@ -194,6 +194,20 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `leaves a real epub untouched for the bypass converter`() {
+        // an epub is a zip starting with the same magic; it must reach EpubBypassConverterService as is
+        val epub = archive(
+            "book.epub",
+            "mimetype" to "application/epub+zip",
+            "META-INF/container.xml" to "<container/>",
+            "OEBPS/content.xhtml" to "<html/>"
+        )
+        val sut = service(XmlDeclarationRule())
+
+        assertSame(epub, sut.preprocess(epub))
+    }
+
+    @Test
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
