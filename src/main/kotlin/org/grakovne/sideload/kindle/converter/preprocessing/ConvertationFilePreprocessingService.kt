@@ -4,6 +4,8 @@ import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipFile
 
 // Normalizes the downloaded book to the single FB2 file the converter consumes and applies the rules
@@ -32,8 +34,15 @@ class ConvertationFilePreprocessingService(
             }
 
             val book = File(file.parentFile, entry.name.basename())
-            zip.getInputStream(entry).use { input ->
-                book.outputStream().buffered().use { output -> input.copyTo(output) }
+            // the entry may carry the archive's own name: writing straight to the target would truncate the archive being read
+            val staged = File.createTempFile("${book.name}.", ".unpacking", file.parentFile)
+            try {
+                zip.getInputStream(entry).use { input ->
+                    staged.outputStream().buffered().use { output -> input.copyTo(output) }
+                }
+                Files.move(staged.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                staged.delete()
             }
 
             book

@@ -164,6 +164,28 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `unwraps an archive whose entry carries the archive's own name`() {
+        // a renamed book.fb2.zip keeps the inner name, so the target path is the archive itself
+        val archive = archive("book.fb2", "book.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        val book = sut.preprocess(archive)
+
+        assertEquals("book.fb2", book.name)
+        assertTrue(book.readText().startsWith("<?xml"))
+    }
+
+    @Test
+    fun `leaves degenerate files shorter than the zip magic untouched`() {
+        val empty = File(tempDir, "empty.fb2").apply { createNewFile() }
+        val short = File(tempDir, "short.fb2").apply { writeBytes(byteArrayOf(0x50, 0x4B)) }
+        val sut = service()
+
+        assertSame(empty, sut.preprocess(empty))
+        assertSame(short, sut.preprocess(short))
+    }
+
+    @Test
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
