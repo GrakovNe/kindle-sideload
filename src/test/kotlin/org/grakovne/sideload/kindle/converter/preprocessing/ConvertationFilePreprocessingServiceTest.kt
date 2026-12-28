@@ -144,6 +144,26 @@ class ConvertationFilePreprocessingServiceTest {
     }
 
     @Test
+    fun `unwraps a zip archive even when it carries an fb2 file name`() {
+        val archive = archive("books.fb2", "inner.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        val book = sut.preprocess(archive)
+
+        assertEquals("inner.fb2", book.name)
+        assertEquals(tempDir.absolutePath, book.parentFile.absolutePath)
+        assertTrue(book.readText().startsWith("<?xml"))
+    }
+
+    @Test
+    fun `fails when the archive with an fb2 file name contains anything but a single fb2`() {
+        val archive = archive("books.fb2", "a.fb2" to fb2Body(), "b.fb2" to fb2Body())
+        val sut = service(XmlDeclarationRule())
+
+        assertFailsWith<ConvertationFileUnpackException> { sut.preprocess(archive) }
+    }
+
+    @Test
     fun `fails when the archive contains anything but a single fb2`() {
         val sut = service(XmlDeclarationRule())
 
