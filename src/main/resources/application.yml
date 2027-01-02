@@ -116,7 +116,10 @@ admin:
   token: "CHANGE_ME_metrics_admin_token"
 
 # Monitors the sender mailbox for delivery-failure bounces; enable and fill
-# credentials on the server (same iCloud app password as spring.mail.password)
+# credentials on the server (same iCloud app password as spring.mail.password).
+# Values may be supplied via DELIVERY_MONITOR_* environment variables instead
+# of this file, so the password need not be committed. An enabled monitor
+# without credentials logs one error and never attempts an IMAP login.
 delivery:
   monitor:
     enabled: false

@@ -13,6 +13,7 @@ import org.grakovne.sideload.kindle.stk.email.delivery.repository.DeliveryFailur
 import org.grakovne.sideload.kindle.stk.email.delivery.repository.EmailBaselineDao
 import org.springframework.stereotype.Service
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Reads the sender mailbox from a locally stored baseline instead of the IMAP `\Seen`
@@ -29,8 +30,18 @@ class DeliveryFailureMonitorService(
     private val deliveryFailureMetrics: DeliveryFailureMetrics,
 ) {
 
+    private val credentialsWarningLogged = AtomicBoolean(false)
+
     fun poll() {
         if (!properties.enabled) return
+        if (!properties.hasCredentials()) {
+            // An enabled monitor without credentials would retry the IMAP login every
+            // poll; repeated failed logins can get the account locked, so stay quiet.
+            if (credentialsWarningLogged.compareAndSet(false, true)) {
+                logger.error { "Delivery monitor is enabled but delivery.monitor.username/password are not set; skipping mailbox scans" }
+            }
+            return
+        }
 
         val baseline = emailBaselineDao.find(properties.folder)?.let { ScanBaseline(it.uidValidity, it.lastProcessedUid) }
         val result = mailboxReader.scan(baseline, ::handle)

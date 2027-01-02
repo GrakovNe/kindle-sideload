@@ -13,6 +13,7 @@ import org.grakovne.sideload.kindle.telegram.handlers.screens.settings.BackToSet
 import org.grakovne.sideload.kindle.telegram.handlers.screens.settings.MainScreenButton
 import org.grakovne.sideload.kindle.telegram.sender.MessageWithNavigationSender
 import org.grakovne.sideload.kindle.telegram.state.service.UserActivityStateService
+import org.grakovne.sideload.kindle.user.configuration.domain.EmailNotValidError
 import org.grakovne.sideload.kindle.user.preferences.service.UserPreferencesService
 import org.grakovne.sideload.kindle.user.preferences.service.validation.UpdateEmailValidationError
 import org.springframework.stereotype.Service
@@ -40,11 +41,16 @@ class StkEmailUpdateEventHandler(
     }
 
     override fun sendFailureResponse(event: ButtonPressedEvent, code: EventProcessingError) {
+        val reason = when (code) {
+            is EmailNotValidError -> code.reason
+            else -> UpdateEmailValidationError.NOT_VALID_EMAIL
+        }
+
         messageSender
             .sendResponse(
                 event.update,
                 event.user,
-                UpdateEmailUpdateFailedMessage(UpdateEmailValidationError.NOT_VALID_EMAIL),
+                UpdateEmailUpdateFailedMessage(reason),
                 listOf(
                     listOf(BackToSettingsButton),
                     listOf(MainScreenButton),

@@ -34,7 +34,11 @@ class DeliveryFailureMonitorServiceTest {
     private val deliveryFailureDao = mock<DeliveryFailureDao>()
     private val emailBaselineDao = mock<EmailBaselineDao>()
     private val meterRegistry = SimpleMeterRegistry()
-    private val properties = DeliveryMonitorProperties().apply { enabled = true }
+    private val properties = DeliveryMonitorProperties().apply {
+        enabled = true
+        username = "grakovne"
+        password = "app-password"
+    }
 
     private lateinit var service: DeliveryFailureMonitorService
 
@@ -90,6 +94,17 @@ class DeliveryFailureMonitorServiceTest {
     fun `does not touch mailbox when monitoring is disabled`() {
         properties.enabled = false
 
+        service.poll()
+
+        verifyNoInteractions(mailboxReader)
+        verifyNoInteractions(emailBaselineDao)
+    }
+
+    @Test
+    fun `does not attempt an imap login when enabled without credentials`() {
+        properties.password = ""
+
+        service.poll()
         service.poll()
 
         verifyNoInteractions(mailboxReader)

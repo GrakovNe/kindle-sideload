@@ -17,8 +17,20 @@ class UpdateEmailValidationRules {
             false -> Either.Left(ValidationError(UpdateEmailValidationError.NOT_VALID_EMAIL))
         }
     }
+
+    @Bean
+    fun `shall be a kindle e-mail`() = UpdateEmailValidationRule {
+        val domain = it.substringAfter('@', "").lowercase()
+
+        when {
+            '@' !in it -> Either.Right(Unit)
+            domain == "kindle.com" || domain.endsWith(".kindle.com") -> Either.Right(Unit)
+            else -> Either.Left(ValidationError(UpdateEmailValidationError.NOT_KINDLE_EMAIL))
+        }
+    }
 }
 
 enum class UpdateEmailValidationError {
-    NOT_VALID_EMAIL
+    NOT_VALID_EMAIL,
+    NOT_KINDLE_EMAIL
 }

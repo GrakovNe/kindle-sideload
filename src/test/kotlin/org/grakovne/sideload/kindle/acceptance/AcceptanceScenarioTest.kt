@@ -249,10 +249,10 @@ class AcceptanceScenarioTest {
         val output = tempOutput("ac3-output.azw3")
         prepareUserAndShelf(userId)
         userPreferencesService.updateAutomaticStk(userId, true)
-        userPreferencesService.updateEmail(userId, "ac3@example.com")
+        userPreferencesService.updateEmail(userId, "ac3@kindle.com")
 
         runBlocking { whenever(downloadService.download(any<String>(), any<String>(), any())).thenReturn(book) }
-        whenever(mailSendingService.sendFile(eq("ac3@example.com"), any<List<File>>()))
+        whenever(mailSendingService.sendFile(eq("ac3@kindle.com"), any<List<File>>()))
             .thenReturn(Either.Right(Unit))
         whenever(converterService.convertAndCollect(userId, book))
             .thenReturn(Either.Right(ConversionResult("all good", "ac3-env", listOf(output))))
@@ -268,7 +268,7 @@ class AcceptanceScenarioTest {
         stkEmailPeriodicService.stkEmail()
 
         assertEquals(TransferEmailTaskStatus.SUCCESS, transferTaskOf(userId).status)
-        verify(mailSendingService).sendFile(eq("ac3@example.com"), any<List<File>>())
+        verify(mailSendingService).sendFile(eq("ac3@kindle.com"), any<List<File>>())
         assertTrue(
             replyTexts().any { it.contains("Files have been sent to E-Mail") },
             "the user must receive the stk success message, got: ${replyTexts()}"

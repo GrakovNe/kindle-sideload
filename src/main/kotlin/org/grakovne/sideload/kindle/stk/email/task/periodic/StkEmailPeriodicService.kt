@@ -38,7 +38,7 @@ class StkEmailPeriodicService(
                     processTask(task)
                         .also { notifyUser(task, it) }
                         .fold(
-                            ifLeft = { updateStatus(task, TransferEmailTaskStatus.FAILED, it.toString()) },
+                            ifLeft = { updateStatus(task, TransferEmailTaskStatus.FAILED, it.failReason()) },
                             ifRight = { updateStatus(task, TransferEmailTaskStatus.SUCCESS) },
                         )
                 }
@@ -81,11 +81,17 @@ class StkEmailPeriodicService(
                     address = targetEmail,
                     files = files
                 )
-                .mapLeft { SendingError }
+                .mapLeft { SendingError(it.detail) }
         } catch (ex: Exception) {
             logger.error("Fatal error occurred while email sending task: $ex")
-            return Either.Left(SendingError)
+            return Either.Left(SendingError("${ex.javaClass.simpleName}: ${ex.message}"))
         }
+    }
+
+    private fun TransferEmailError.failReason(): String = when (this) {
+        UserEmailAbsent -> "UserEmailAbsent"
+        is SendingError -> if (detail.isNullOrBlank()) "SendingError" else "SendingError: $detail"
+        else -> this::class.simpleName ?: "TransferEmailError"
     }
 
     private fun updateStatus(
