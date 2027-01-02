@@ -2,11 +2,12 @@ package org.grakovne.sideload.kindle.user.configuration.domain
 
 import org.grakovne.sideload.kindle.events.core.EventProcessingError
 import org.grakovne.sideload.kindle.user.configuration.validation.ConfigurationValidationError
+import org.grakovne.sideload.kindle.user.preferences.service.validation.UpdateEmailValidationError
 
 interface UserConverterConfigurationError : EventProcessingError
 
 data object ConfigurationNotFoundError : UserConverterConfigurationError
-data object EmailNotValidError : UserConverterConfigurationError
+data class EmailNotValidError(val reason: UpdateEmailValidationError) : UserConverterConfigurationError
 data object UnableUpdateConfigurationError : UserConverterConfigurationError
 object InternalError : UserConverterConfigurationError
 object FileAbsentError : UserConverterConfigurationError

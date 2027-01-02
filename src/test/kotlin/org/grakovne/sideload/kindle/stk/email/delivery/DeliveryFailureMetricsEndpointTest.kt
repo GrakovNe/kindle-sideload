@@ -29,7 +29,11 @@ import java.util.concurrent.atomic.AtomicLong
 @SpringBootTest(
     classes = [KindleSideloadApplication::class, NoOpScheduling::class],
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["delivery.monitor.enabled=true"],
+    properties = [
+        "delivery.monitor.enabled=true",
+        "delivery.monitor.username=test",
+        "delivery.monitor.password=test",
+    ],
 )
 class DeliveryFailureMetricsEndpointTest {
 

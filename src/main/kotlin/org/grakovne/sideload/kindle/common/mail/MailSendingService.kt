@@ -28,7 +28,7 @@ class MailSendingService(
         mailSender.send(message).let { Either.Right(Unit) }
     } catch (ex: MailException) {
         logger.warn { "Unable to send files to $address: ${ex.message}" }
-        Either.Left(MailError.DELIVERY_ERROR)
+        Either.Left(MailError(ex.message))
     }
 
     companion object {

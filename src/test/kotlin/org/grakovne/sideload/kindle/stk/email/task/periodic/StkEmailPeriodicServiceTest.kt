@@ -30,8 +30,6 @@ import java.io.File
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class StkEmailPeriodicServiceTest {
 
@@ -100,11 +98,11 @@ class StkEmailPeriodicServiceTest {
         whenever(userEnvironmentService.provideEnvironmentFiles(eq(task.environmentId)))
             .thenReturn(listOf(File("/env/1/book.azw3")))
         whenever(mailSendingService.sendFile(any<String>(), any<List<File>>()))
-            .thenReturn(Either.Left(MailError.DELIVERY_ERROR))
+            .thenReturn(Either.Left(MailError("smtp is down")))
 
         sut.stkEmail()
 
-        verifyUpdatedTask(task, TransferEmailTaskStatus.FAILED, "SendingError")
+        verifyUpdatedTask(task, TransferEmailTaskStatus.FAILED, "SendingError: smtp is down")
         verifyEventStkFinished(task.userId, StkFinishedStatus.FAILED)
     }
 
@@ -122,7 +120,7 @@ class StkEmailPeriodicServiceTest {
 
         sut.stkEmail()
 
-        verifyUpdatedTask(task, TransferEmailTaskStatus.FAILED, "SendingError")
+        verifyUpdatedTask(task, TransferEmailTaskStatus.FAILED, "SendingError: RuntimeException: smtp exploded")
         verifyEventStkFinished(task.userId, StkFinishedStatus.FAILED)
     }
 
@@ -146,13 +144,7 @@ class StkEmailPeriodicServiceTest {
         val updated = captor.firstValue
         assertEquals(task.id, updated.id)
         assertEquals(status, updated.status)
-        if (expectedFailReason == null) {
-            assertNull(updated.failReason)
-        } else {
-            // the error's default toString (Class@hash) is stored verbatim,
-            // so assert on the class name embedded in it
-            assertTrue(updated.failReason!!.contains(expectedFailReason))
-        }
+        assertEquals(expectedFailReason, updated.failReason)
     }
 
     private fun verifyEventStkFinished(userId: String, status: StkFinishedStatus) {

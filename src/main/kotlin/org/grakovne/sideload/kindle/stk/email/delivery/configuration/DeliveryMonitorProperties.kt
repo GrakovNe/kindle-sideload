@@ -19,4 +19,6 @@ class DeliveryMonitorProperties {
      * re-reading years of history and counting old bounces as fresh ones.
      */
     var backfillHistory: Boolean = false
+
+    fun hasCredentials(): Boolean = username.isNotBlank() && password.isNotBlank()
 }

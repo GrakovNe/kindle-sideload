@@ -72,7 +72,7 @@ class MailSendingServiceTest {
         val result = sut.sendFile("kindle@example.com", listOf(book))
 
         assertTrue(result.isLeft())
-        assertEquals(MailError.DELIVERY_ERROR, result.fold(ifLeft = { it }, ifRight = { throw AssertionError() }))
+        assertEquals(MailError("smtp is down"), result.fold(ifLeft = { it }, ifRight = { throw AssertionError() }))
         verify(mailSender, never()).send(any<MimeMessage>())
     }
 

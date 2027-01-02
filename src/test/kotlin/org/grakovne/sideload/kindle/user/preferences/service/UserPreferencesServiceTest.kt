@@ -71,7 +71,23 @@ class UserPreferencesServiceTest : TestDatabase() {
 
         val result = sut.updateEmail("user-1", "not-an-email")
 
-        assertEquals(Either.Left(EmailNotValidError), result)
+        assertEquals(Either.Left(EmailNotValidError(UpdateEmailValidationError.NOT_VALID_EMAIL)), result)
+        assertEquals(null, sut.fetchPreferences("user-1").email)
+    }
+
+    @Test
+    fun `reports a non-kindle e-mail and keeps the previous value`() {
+        whenever(validationService.validate(any())).thenReturn(
+            Either.Left(
+                ValidationError(
+                    UpdateEmailValidationError.NOT_KINDLE_EMAIL
+                )
+            )
+        )
+
+        val result = sut.updateEmail("user-1", "user@gmail.com")
+
+        assertEquals(Either.Left(EmailNotValidError(UpdateEmailValidationError.NOT_KINDLE_EMAIL)), result)
         assertEquals(null, sut.fetchPreferences("user-1").email)
     }
 

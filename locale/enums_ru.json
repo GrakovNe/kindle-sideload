@@ -14,7 +14,8 @@
   {
     "name": "UpdateEmailValidationError",
     "values": {
-      "NOT_VALID_EMAIL": "Некорректный формат адреса электронной почты"
+      "NOT_VALID_EMAIL": "Некорректный формат адреса электронной почты",
+      "NOT_KINDLE_EMAIL": "Это не адрес Киндла. Укажите адрес из Amazon, оканчивающийся на @kindle.com"
     }
   }
 ]

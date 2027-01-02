@@ -6,4 +6,4 @@ interface TransferEmailError : EventProcessingError
 
 object InternalError : TransferEmailError
 object UserEmailAbsent : TransferEmailError
-object SendingError : TransferEmailError
+data class SendingError(val detail: String? = null) : TransferEmailError

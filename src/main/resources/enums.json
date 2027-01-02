@@ -14,7 +14,8 @@
   {
     "name": "UpdateEmailValidationError",
     "values": {
-      "NOT_VALID_EMAIL": "E-Mail is incorrect"
+      "NOT_VALID_EMAIL": "E-Mail is incorrect",
+      "NOT_KINDLE_EMAIL": "This is not a Kindle address. Please use the address from Amazon, ending in @kindle.com"
     }
   }
 ]

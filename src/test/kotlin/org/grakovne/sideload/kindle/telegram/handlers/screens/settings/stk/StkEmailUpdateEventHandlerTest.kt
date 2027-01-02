@@ -12,6 +12,7 @@ import org.grakovne.sideload.kindle.telegram.sender.MessageWithNavigationSender
 import org.grakovne.sideload.kindle.telegram.state.service.UserActivityStateService
 import org.grakovne.sideload.kindle.user.configuration.domain.EmailNotValidError
 import org.grakovne.sideload.kindle.user.preferences.service.UserPreferencesService
+import org.grakovne.sideload.kindle.user.preferences.service.validation.UpdateEmailValidationError
 import org.grakovne.sideload.kindle.user.reference.domain.Type
 import org.grakovne.sideload.kindle.user.reference.domain.User
 import org.junit.jupiter.api.Test
@@ -76,16 +77,38 @@ class StkEmailUpdateEventHandlerTest {
         prepareState()
         val message = messageWithText("not-an-email")
         whenever(update.message()).thenReturn(message)
-        whenever(preferencesService.updateEmail("user-1", "not-an-email")).thenReturn(Either.Left(EmailNotValidError))
+        whenever(preferencesService.updateEmail("user-1", "not-an-email"))
+            .thenReturn(Either.Left(EmailNotValidError(UpdateEmailValidationError.NOT_VALID_EMAIL)))
 
         val result = runBlocking { handler.handleEvent(event) }
 
-        assertEquals(Either.Left(EmailNotValidError), result)
+        assertEquals(Either.Left(EmailNotValidError(UpdateEmailValidationError.NOT_VALID_EMAIL)), result)
 
         val messageCaptor = argumentCaptor<DomainMessage>()
         verify(messageSender).sendResponse(any<Update>(), eq(user), messageCaptor.capture(), any())
-        assertTrue(messageCaptor.firstValue is UpdateEmailUpdateFailedMessage)
+        assertEquals(
+            UpdateEmailValidationError.NOT_VALID_EMAIL,
+            (messageCaptor.firstValue as UpdateEmailUpdateFailedMessage).reason
+        )
         verify(stateService, never()).setCurrentState(any(), any())
+    }
+
+    @Test
+    fun `reports the not-kindle reason when the e-mail is a non-kindle address`() {
+        prepareState()
+        val message = messageWithText("user@gmail.com")
+        whenever(update.message()).thenReturn(message)
+        whenever(preferencesService.updateEmail("user-1", "user@gmail.com"))
+            .thenReturn(Either.Left(EmailNotValidError(UpdateEmailValidationError.NOT_KINDLE_EMAIL)))
+
+        runBlocking { handler.handleEvent(event) }
+
+        val messageCaptor = argumentCaptor<DomainMessage>()
+        verify(messageSender).sendResponse(any<Update>(), eq(user), messageCaptor.capture(), any())
+        assertEquals(
+            UpdateEmailValidationError.NOT_KINDLE_EMAIL,
+            (messageCaptor.firstValue as UpdateEmailUpdateFailedMessage).reason
+        )
     }
 
     @Test

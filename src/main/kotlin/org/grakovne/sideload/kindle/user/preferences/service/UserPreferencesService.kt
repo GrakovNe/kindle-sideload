@@ -22,7 +22,7 @@ class UserPreferencesService(
         updateEmailValidationService.validate(email)
             .fold(
                 ifLeft = {
-                    return Either.Left(EmailNotValidError)
+                    return Either.Left(EmailNotValidError(it.code))
                 },
                 ifRight = { }
             )
